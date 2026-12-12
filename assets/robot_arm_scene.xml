@@ -1,0 +1,166 @@
+<mujoco model="sim2real_robot_arm">
+  <compiler angle="degree" coordinate="local" inertiafromgeom="true"/>
+
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic" impratio="5"/>
+
+  <visual>
+    <headlight diffuse="0.35 0.35 0.38" ambient="0.22 0.24 0.28" specular="0.3 0.3 0.3"/>
+    <rgba haze="0.12 0.15 0.20 1"/>
+    <global azimuth="140" elevation="-24" offwidth="1280" offheight="780"/>
+    <quality shadowsize="1024" numslices="16" offsamples="1"/>
+    <map znear="0.02" zfar="20" shadowclip="2.5"/>
+  </visual>
+
+  <default>
+    <joint damping="2.2" armature="0.03" frictionloss="0.05"/>
+    <geom condim="4" friction="1.0 0.01 0.002" solimp="0.95 0.99 0.001" solref="0.01 1"/>
+    <position kp="65" kv="7"/>
+  </default>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.16 0.20 0.27" rgb2="0.06 0.08 0.11" width="512" height="3072"/>
+    <texture name="grid_tex" type="2d" builtin="checker" rgb1="0.15 0.17 0.20" rgb2="0.19 0.22 0.26" width="512" height="512" mark="edge" markrgb="0.26 0.30 0.36"/>
+    <texture name="table_tex" type="2d" builtin="checker" rgb1="0.86 0.87 0.89" rgb2="0.80 0.82 0.85" width="256" height="256" mark="edge" markrgb="0.70 0.73 0.77"/>
+
+    <material name="floor_mat" texture="grid_tex" texrepeat="6 6" texuniform="true" reflectance="0.12"/>
+    <material name="table_mat" texture="table_tex" texrepeat="4 4" texuniform="true" reflectance="0.06" shininess="0.3"/>
+    <material name="table_frame_mat" rgba="0.18 0.20 0.23 1" specular="0.4" shininess="0.5"/>
+    <material name="dark_metal" rgba="0.16 0.18 0.21 1" specular="0.65" shininess="0.7"/>
+    <material name="silver_metal" rgba="0.78 0.81 0.85 1" specular="0.75" shininess="0.8"/>
+    <material name="accent_orange" rgba="0.95 0.45 0.12 1" specular="0.55" shininess="0.6"/>
+    <material name="led_cyan" rgba="0.10 0.82 0.95 1" emission="0.45"/>
+    <material name="rubber_grip" rgba="0.10 0.10 0.12 1" specular="0.1" shininess="0.1"/>
+    <material name="tray_mat" rgba="0.12 0.68 0.42 1" specular="0.2" shininess="0.3"/>
+    <material name="tray_floor_mat" rgba="0.15 0.78 0.48 0.85"/>
+    <material name="cube_red_mat" rgba="0.92 0.22 0.22 1" specular="0.4" shininess="0.5"/>
+    <material name="cube_blue_mat" rgba="0.20 0.52 0.95 1" specular="0.4" shininess="0.5"/>
+    <material name="cube_yellow_mat" rgba="0.96 0.78 0.15 1" specular="0.4" shininess="0.5"/>
+  </asset>
+
+  <worldbody>
+    <!-- Studio Lighting -->
+    <light name="key_light" pos="0.5 -0.7 1.7" dir="-0.25 0.45 -0.85" diffuse="0.82 0.80 0.78" specular="0.4 0.4 0.4" castshadow="true"/>
+    <light name="fill_light" pos="0.6 0.8 1.4" dir="-0.3 -0.5 -0.8" diffuse="0.38 0.42 0.50" specular="0.15 0.15 0.2" castshadow="false"/>
+    <light name="rim_light" pos="-0.6 0.0 1.5" dir="0.5 0.0 -0.8" diffuse="0.28 0.30 0.35" castshadow="false"/>
+
+    <!-- Cameras -->
+    <camera name="demo_cam" pos="0.86 -0.68 0.92" xyaxes="0.62 0.78 0 -0.35 0.28 0.89" fovy="44"/>
+    <camera name="front_cam" pos="0.98 0.0 0.78" xyaxes="0 1 0 -0.34 0 0.94" fovy="42"/>
+    <camera name="top_cam" pos="0.24 0.0 1.25" xyaxes="0 -1 0 1 0 0" fovy="45"/>
+
+    <!-- Ground Floor -->
+    <geom name="floor" type="plane" size="3 3 0.1" material="floor_mat"/>
+
+    <!-- Workbench Table -->
+    <body name="workbench" pos="0.24 0 0">
+      <geom name="table_top" type="box" pos="0 0 0.38" size="0.42 0.50 0.02" material="table_mat"/>
+      <geom name="table_rim" type="box" pos="0 0 0.358" size="0.425 0.505 0.005" material="table_frame_mat"/>
+      <geom name="leg_fl" type="cylinder" pos="0.37 0.45 0.18" size="0.022 0.18" material="table_frame_mat"/>
+      <geom name="leg_fr" type="cylinder" pos="0.37 -0.45 0.18" size="0.022 0.18" material="table_frame_mat"/>
+      <geom name="leg_bl" type="cylinder" pos="-0.37 0.45 0.18" size="0.022 0.18" material="table_frame_mat"/>
+      <geom name="leg_br" type="cylinder" pos="-0.37 -0.45 0.18" size="0.022 0.18" material="table_frame_mat"/>
+      <!-- 3D Target Basket / Tray on Table -->
+      <body name="target_tray" pos="0.19 0.20 0.40">
+        <geom name="tray_base" type="box" pos="0 0 0.002" size="0.085 0.085 0.002" material="tray_floor_mat"/>
+        <geom name="tray_wall_n" type="box" pos="0.082 0 0.013" size="0.004 0.085 0.013" material="tray_mat"/>
+        <geom name="tray_wall_s" type="box" pos="-0.082 0 0.013" size="0.004 0.085 0.013" material="tray_mat"/>
+        <geom name="tray_wall_e" type="box" pos="0 0.082 0.013" size="0.085 0.004 0.013" material="tray_mat"/>
+        <geom name="tray_wall_w" type="box" pos="0 -0.082 0.013" size="0.085 0.004 0.013" material="tray_mat"/>
+      </body>
+    </body>
+
+    <!-- ================= 3D ROBOT ARM (Mounted at x=0, y=0, z=0.40) ================= -->
+    <body name="robot_pedestal" pos="0 0 0.40">
+      <!-- Fixed Mounting Plate -->
+      <geom name="mount_plate" type="cylinder" pos="0 0 0.012" size="0.085 0.012" material="dark_metal"/>
+      <geom name="mount_ring" type="cylinder" pos="0 0 0.026" size="0.072 0.004" material="led_cyan" contype="0" conaffinity="0"/>
+
+      <!-- Joint 1: Base Yaw (theta_taban) -->
+      <body name="turntable" pos="0 0 0.03">
+        <joint name="base_yaw" type="hinge" axis="0 0 1" range="-90 90" damping="3.0"/>
+        <geom name="turntable_cyl" type="cylinder" pos="0 0 0.028" size="0.065 0.028" material="dark_metal"/>
+        <!-- Shoulder Bracket -->
+        <geom name="shoulder_fork_l" type="box" pos="0 0.042 0.075" size="0.028 0.010 0.032" material="silver_metal"/>
+        <geom name="shoulder_fork_r" type="box" pos="0 -0.042 0.075" size="0.028 0.010 0.032" material="silver_metal"/>
+
+        <!-- Joint 2: Shoulder Pitch (theta_omuz, 0 deg = vertical up, +90 deg = horizontal forward) -->
+        <body name="upper_arm" pos="0 0 0.085">
+          <joint name="shoulder_pitch" type="hinge" axis="0 1 0" range="-35 105" damping="3.5"/>
+          <!-- Motor Housing -->
+          <geom name="shoulder_motor" type="cylinder" fromto="0 -0.055 0 0 0.055 0" size="0.034" material="accent_orange"/>
+          <geom name="shoulder_cap" type="cylinder" fromto="0 -0.058 0 0 0.058 0" size="0.020" material="dark_metal" contype="0" conaffinity="0"/>
+          <!-- Dual Upper Arm Struts (Length L1 = 0.24 m) -->
+          <geom name="upper_link_l" type="capsule" fromto="0 0.030 0 0 0.030 0.24" size="0.016" material="silver_metal"/>
+          <geom name="upper_link_r" type="capsule" fromto="0 -0.030 0 0 -0.030 0.24" size="0.016" material="silver_metal"/>
+          <geom name="upper_brace" type="box" pos="0 0 0.12" size="0.014 0.030 0.055" material="dark_metal"/>
+
+          <!-- Joint 3: Elbow Pitch (theta_dirsek) -->
+          <body name="forearm" pos="0 0 0.24">
+            <joint name="elbow_pitch" type="hinge" axis="0 1 0" range="-20 135" damping="2.5"/>
+            <geom name="elbow_motor" type="cylinder" fromto="0 -0.046 0 0 0.046 0" size="0.028" material="accent_orange"/>
+            <geom name="elbow_cap" type="cylinder" fromto="0 -0.049 0 0 0.049 0" size="0.016" material="dark_metal" contype="0" conaffinity="0"/>
+            <!-- Forearm Link (Length L2 = 0.21 m) -->
+            <geom name="forearm_tube" type="capsule" fromto="0 0 0 0 0 0.21" size="0.020" material="dark_metal"/>
+            <geom name="forearm_stripe" type="cylinder" pos="0 0 0.105" size="0.0215 0.035" material="accent_orange" contype="0" conaffinity="0"/>
+
+            <!-- Joint 4: Wrist Pitch -->
+            <body name="wrist" pos="0 0 0.21">
+              <joint name="wrist_pitch" type="hinge" axis="0 1 0" range="-95 95" damping="1.2"/>
+              <geom name="wrist_servo" type="cylinder" fromto="0 -0.030 0 0 0.030 0" size="0.020" material="silver_metal"/>
+              <geom name="gripper_base" type="box" pos="0 0 0.028" size="0.018 0.062 0.012" material="dark_metal"/>
+
+              <!-- Parallel Gripper Fingers -->
+              <body name="left_finger" pos="0 0.032 0.040">
+                <joint name="finger_left" type="slide" axis="0 1 0" range="-0.022 0.030" damping="0.4" frictionloss="0.005"/>
+                <geom name="finger_l_bar" type="box" pos="0 0 0.028" size="0.010 0.005 0.028" material="silver_metal"/>
+                <geom name="finger_l_pad" type="box" pos="0 -0.004 0.042" size="0.011 0.003 0.014" material="rubber_grip"/>
+              </body>
+
+              <body name="right_finger" pos="0 -0.032 0.040">
+                <joint name="finger_right" type="slide" axis="0 -1 0" range="-0.022 0.030" damping="0.4" frictionloss="0.005"/>
+                <geom name="finger_r_bar" type="box" pos="0 0 0.028" size="0.010 0.005 0.028" material="silver_metal"/>
+                <geom name="finger_r_pad" type="box" pos="0 0.004 0.042" size="0.011 0.003 0.014" material="rubber_grip"/>
+              </body>
+
+              <!-- End-Effector Tracking Site -->
+              <site name="ee_tip" pos="0 0 0.068" size="0.008" rgba="0.1 0.9 0.95 0.8"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+
+    <!-- ================= INTERACTIVE PHYSICS OBJECTS ON TABLE ================= -->
+    <!-- Red Cube (Primary Target directly in front of robot) -->
+    <body name="cube_red" pos="0.36 0.00 0.425">
+      <freejoint name="cube_red_joint"/>
+      <geom name="cube_red_geom" type="box" size="0.024 0.024 0.024" mass="0.045" material="cube_red_mat"/>
+    </body>
+
+    <!-- Blue Cube (Right Side) -->
+    <body name="cube_blue" pos="0.33 -0.13 0.425">
+      <freejoint name="cube_blue_joint"/>
+      <geom name="cube_blue_geom" type="box" size="0.024 0.024 0.024" mass="0.045" material="cube_blue_mat"/>
+    </body>
+
+    <!-- Yellow Cube (Left Side) -->
+    <body name="cube_yellow" pos="0.31 0.22 0.425">
+      <freejoint name="cube_yellow_joint"/>
+      <geom name="cube_yellow_geom" type="box" size="0.022 0.022 0.022" mass="0.035" material="cube_yellow_mat"/>
+    </body>
+  </worldbody>
+
+  <!-- Couple left and right fingers so they move symmetrically -->
+  <equality>
+    <joint joint1="finger_left" joint2="finger_right" polycoef="0 1 0 0 0"/>
+  </equality>
+
+  <!-- Position Servo Actuators (ctrl values in radians for hinges, meters for gripper) -->
+  <actuator>
+    <position name="act_base" joint="base_yaw" ctrlrange="-90 90" kp="85" kv="9"/>
+    <position name="act_shoulder" joint="shoulder_pitch" ctrlrange="-35 105" kp="110" kv="11"/>
+    <position name="act_elbow" joint="elbow_pitch" ctrlrange="-20 135" kp="85" kv="8"/>
+    <position name="act_wrist" joint="wrist_pitch" ctrlrange="-95 95" kp="40" kv="4"/>
+    <position name="act_gripper" joint="finger_left" ctrlrange="-0.022 0.030" kp="180" kv="8"/>
+  </actuator>
+</mujoco>

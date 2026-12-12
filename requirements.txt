@@ -1,0 +1,12 @@
+# Aşama 1: 3D Robot Kol Simülasyonu ve Canlı Kamera Arayüzü
+mujoco>=3.1.0
+opencv-python>=4.9.0
+numpy>=1.26.0
+pyserial>=3.5
+
+# Aşama 2: Derin Öğrenme (RTX 4050 CUDA destekli PyTorch: --index-url https://download.pytorch.org/whl/cu124)
+torch>=2.5.0
+torchvision>=0.20.0
+scipy>=1.13.0
+matplotlib>=3.9.0
+tqdm>=4.66.0
