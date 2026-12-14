@@ -84,14 +84,16 @@ python -m venv .venv
 
 ### 1. Canlı Kamera + 3D Robot Kol Demosunu Başlatma
 
-Klasördeki `baslat_canli_demo.bat` dosyasına çift tıklayabilir veya terminalden çalıştırabilirsiniz:
+Klasördeki `baslat.bat` dosyasına çift tıklayabilir veya terminalden Python başlatıcısını çalıştırabilirsiniz:
 
 ```powershell
-.\.venv\Scripts\python.exe canli_demo.py
+python baslat.py
 ```
 
+(veya doğrudan sanal ortamdan `.\.venv\Scripts\python.exe canli_demo.py`)
+
 **Canlı Demo Kısayolları:**
-- `C`: Canlı CNN modunu açar
+- `K`: Mevcut bilek konumunu 0 derece merkez olarak kalibre eder
 - `A`: Sağ / Sol kol yönünü (`AUTO`, `R`, `L`) değiştirir
 - `G`: El kıskaç CNN kontrolünü açıp kapatır
 - `V`: Modelin odaklandığı 2D ısı haritasını kamera üstünde gösterir
@@ -100,20 +102,17 @@ Klasördeki `baslat_canli_demo.bat` dosyasına çift tıklayabilir veya terminal
 - `+` / `-`: Algılama karesini büyütüp küçültür
 - `SPACE`: Kıskacı manuel açıp kapatır
 - `R`: Sahneyi ve küpleri başlangıç konumuna sıfırlar
-- `M`: Fare ile test iskeleti moduna geçer
 - `Q` / `ESC`: Çıkış
 
 ### 2. Sadece 3D Simülasyon Testi (Kamerasız)
 
-`baslat_simulasyon.bat` dosyasıyla veya terminalden çalıştırılabilir:
-
 ```powershell
-.\.venv\Scripts\python.exe sim_test.py
+python baslat.py --sim
 ```
 
 ![3D Simülasyon Küp İtme Testi](outputs/sim_push_preview.png)
 
 ### 3. Modelleri Yeniden Eğitmek İçin
 
-- Kol modelleri (MPII): `egitimi_baslat.bat` (veya `.\.venv\Scripts\python.exe train.py --model both --epochs 20 --batch-size 48 --workers 0`)
-- El kıskaç verisi ve eğitimi: sırasıyla `el_verisi_topla.bat` ve `el_modeli_egit.bat`
+- Kol modelleri (MPII): `.\.venv\Scripts\python.exe train.py --model both --epochs 20 --batch-size 48 --workers 0`
+- El kıskaç verisi ve eğitimi: `python baslat.py --hand` ve ardından `.\.venv\Scripts\python.exe scripts\train_hand_cnn.py`

@@ -29,7 +29,7 @@ from src.simulation.arm_controller import RobotArmController
 from src.simulation.kinematics import ArmKinematicsMapper, KinematicResult
 
 
-CAM_WIN = "Canli Kamera + Kol Iskeleti -> 3D Robot Kol"
+CAM_WIN = "Robot Kol Kontrol"
 FRAME_W, FRAME_H = 960, 780
 DEFAULT_ROI_SIZE = 672
 
@@ -45,6 +45,20 @@ def make_roi_box(roi_size: int) -> Tuple[int, int, int, int]:
 
 ROI_BOX = make_roi_box(DEFAULT_ROI_SIZE)
 ROI_X1, ROI_Y1, ROI_X2, ROI_Y2 = ROI_BOX
+
+
+def ik_to_result(ik: dict, flex_deg: float) -> KinematicResult:
+    """IK eklem acilarini HUD'da gosterilecek KinematicResult yapisina cevirir."""
+    return KinematicResult(
+        base_yaw=ik["base_yaw"],
+        shoulder_pitch=ik["shoulder_pitch"],
+        elbow_pitch=ik["elbow_pitch"],
+        wrist_pitch=ik["wrist_pitch"],
+        servo_base_180=float(np.clip(ik["base_yaw"] + 90.0, 0.0, 180.0)),
+        interior_elbow=180.0 - flex_deg,
+        shoulder_elev=0.0,
+        shoulder_roll=ik["shoulder_roll"],
+    )
 
 
 class InteractiveSkeletonState:
@@ -150,28 +164,58 @@ def generate_auto_noisy_keypoints(t: float, rng: np.random.Generator, add_jitter
     return pts
 
 
-def smooth_keypoints_2d(
-    prev_pts: np.ndarray,
-    new_pts: np.ndarray,
-    conf: float,
-    has_prev: bool,
-) -> np.ndarray:
+class KeypointStabilizer:
     """
-    2D eklem koordinatlarını güven skoruna bağlı EMA ile yumuşatır ve
-    tek karelik arka plan sıçramalarını (outlier) bastırır.
+    Sunum Zırhı: Ani omuz/kol sapmalarını ve 1-3 karelik arka plan sıçramalarını engeller.
+      1. Anatomik uzunluk kontrolü (aşırı kısa veya kopuk kemik oranlarını eler)
+      2. Sıçrama kapısı (tek karede >130 px ani ışınlanmayı reddeder; 4 kare üst üste gelirse kabul eder)
+      3. Güven ağırlıklı 2D EMA yumuşatma
     """
-    if not has_prev:
-        return new_pts.copy()
 
-    # Güven yüksekse hızlı takip (alpha=0.55), düşükse daha temkinli (alpha=0.22)
-    alpha = float(np.clip(0.18 + 0.55 * conf, 0.20, 0.65))
-    out = prev_pts.copy()
-    for i in range(3):
-        jump = float(np.linalg.norm(new_pts[i] - prev_pts[i]))
-        # Düşük güvende tek karede 110 px'ten büyük ani sıçramayı kısıtla
-        eff_alpha = alpha * 0.35 if (jump > 110.0 and conf < 0.45) else alpha
-        out[i] = (1.0 - eff_alpha) * prev_pts[i] + eff_alpha * new_pts[i]
-    return out
+    def __init__(self, max_jump_px: float = 130.0, persist_frames: int = 4) -> None:
+        self.max_jump_px = max_jump_px
+        self.persist_frames = persist_frames
+        self.pts: Optional[np.ndarray] = None
+        self._outlier_streak: int = 0
+
+    def reset(self) -> None:
+        self.pts = None
+        self._outlier_streak = 0
+
+    @staticmethod
+    def _is_anatomically_valid(pts: np.ndarray) -> bool:
+        l1 = float(np.linalg.norm(pts[1] - pts[0]))
+        l2 = float(np.linalg.norm(pts[2] - pts[1]))
+        if l1 < 18.0 or l2 < 18.0 or l1 > 420.0 or l2 > 420.0:
+            return False
+        ratio = max(l1, l2) / max(min(l1, l2), 1.0)
+        return ratio <= 4.5
+
+    def update(self, new_pts: np.ndarray, conf: float) -> Tuple[np.ndarray, bool]:
+        if conf < 0.18 or not self._is_anatomically_valid(new_pts):
+            self._outlier_streak = 0
+            return (self.pts.copy() if self.pts is not None else new_pts.copy()), False
+
+        if self.pts is None:
+            self.pts = new_pts.copy()
+            self._outlier_streak = 0
+            return self.pts.copy(), True
+
+        max_step = float(np.max(np.linalg.norm(new_pts - self.pts, axis=1)))
+        if max_step > self.max_jump_px:
+            self._outlier_streak += 1
+            if self._outlier_streak < self.persist_frames:
+                # Ani 1-3 karelik sapmayı yok say, önceki kararlı konumu koru
+                return self.pts.copy(), True
+            # Hareket gerçekten 4 kare devam ettiyse yumuşakça geçiş yap
+            self._outlier_streak = 0
+            alpha = 0.45
+        else:
+            self._outlier_streak = 0
+            alpha = float(np.clip(0.22 + 0.50 * conf, 0.24, 0.65))
+
+        self.pts = (1.0 - alpha) * self.pts + alpha * new_pts
+        return self.pts.copy(), True
 
 
 def draw_camera_hud(
@@ -187,6 +231,7 @@ def draw_camera_hud(
     heatmap_overlay: Optional[np.ndarray] = None,
     hand_box: Optional[Tuple[int, int, int, int]] = None,
     hand_label: str = "",
+    calib_x: Optional[float] = None,
     status_note: str = "",
 ) -> np.ndarray:
     """Kamera görüntüsü üzerine ROI kutusu, Omuz-Dirsek-Bilek iskeleti ve açı/FPS bilgilerini çizer."""
@@ -208,29 +253,34 @@ def draw_camera_hud(
     cv2.rectangle(vis, (rx1, ry1), (rx2, ry2), (255, 195, 60), 2)
     cv2.putText(
         vis,
-        f"CNN Ust Vucut ROI ({rx2 - rx1}x{ry2 - ry1} -> 256x256)",
+        "Algilama Alani",
         (rx1 + 6, ry1 - 7),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.48,
+        0.46,
         (255, 215, 110),
         1,
         cv2.LINE_AA,
     )
 
-    # İskelet Çizgileri (Omuz -> Dirsek -> Bilek)
+    # İskelet Çizgileri: Tam Kol (Omuz -> Dirsek -> Bilek)
     p_o = tuple(np.round(pts[0]).astype(int))
     p_d = tuple(np.round(pts[1]).astype(int))
     p_b = tuple(np.round(pts[2]).astype(int))
 
+    if calib_x is not None:
+        cx_i = int(round(calib_x))
+        cv2.line(vis, (cx_i, ry1 + 8), (cx_i, ry2 - 8), (110, 140, 175), 1, cv2.LINE_AA)
+        cv2.putText(vis, "0 deg", (cx_i + 4, ry1 + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (140, 180, 220), 1, cv2.LINE_AA)
+
     cv2.line(vis, p_o, p_d, (45, 165, 255), 5, cv2.LINE_AA)
     cv2.line(vis, p_d, p_b, (95, 235, 145), 5, cv2.LINE_AA)
-
-    joint_Spec = [
+    joint_spec = [
         (p_o, (30, 120, 255), "Omuz", (12, -10)),
         (p_d, (35, 215, 255), "Dirsek", (-22, 24)),
         (p_b, (75, 240, 110), "Bilek", (12, -10)),
     ]
-    for pt, color, label, (ox, oy) in joint_Spec:
+
+    for pt, color, label, (ox, oy) in joint_spec:
         cv2.circle(vis, pt, 10, (20, 20, 25), -1, cv2.LINE_AA)
         cv2.circle(vis, pt, 7, color, -1, cv2.LINE_AA)
         cv2.putText(vis, label, (pt[0] + ox, pt[1] + oy), cv2.FONT_HERSHEY_SIMPLEX, 0.46, color, 2, cv2.LINE_AA)
@@ -242,19 +292,19 @@ def draw_camera_hud(
         if hand_label:
             cv2.putText(vis, hand_label, (hx1, max(48, hy1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.44, hcol, 2, cv2.LINE_AA)
 
-    # Üst Bilgi Şeridi
+    # Üst Bilgi Şeridi (Sade)
     cv2.rectangle(vis, (0, 0), (FRAME_W, 34), (22, 26, 34), -1)
-    ema_txt = "ACIK (0.7/0.3)" if ema_enabled else "KAPALI (HAM)"
+    ema_txt = "Filtre: Acik" if ema_enabled else "Filtre: Kapali"
     ema_col = (90, 235, 140) if ema_enabled else (90, 110, 255)
-    cv2.putText(vis, f"KAYNAK: {source_mode}  |  FPS: {fps:4.1f}", (12, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (240, 245, 255), 1, cv2.LINE_AA)
-    cv2.putText(vis, f"EMA: {ema_txt}", (FRAME_W - 195, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.46, ema_col, 2, cv2.LINE_AA)
+    cv2.putText(vis, f"{source_mode}  |  {fps:4.0f} FPS", (12, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (240, 245, 255), 1, cv2.LINE_AA)
+    cv2.putText(vis, ema_txt, (FRAME_W - 140, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.46, ema_col, 2, cv2.LINE_AA)
 
-    # Alt Kinematik Gösterge Bandı
+    # Alt Bilgi Bandı (Sade)
     cv2.rectangle(vis, (0, FRAME_H - 66), (FRAME_W, FRAME_H), (20, 23, 30), -1)
-    grip_txt = "ACIK" if gripper_open else "KAPALI"
+    grip_txt = "Acik" if gripper_open else "Kapali"
     cv2.putText(
         vis,
-        f"Aci (Derece) -> Taban: {filt_kin.base_yaw:+5.1f}  |  Omuz: {filt_kin.shoulder_pitch:+5.1f}  |  Dirsek: {filt_kin.elbow_pitch:+5.1f}  |  Kiskac: {grip_txt}",
+        f"Taban:{filt_kin.base_yaw:+5.0f}  |  Omuz:{filt_kin.shoulder_pitch:+5.0f}  |  Dirsek:{filt_kin.elbow_pitch:+5.0f}  |  Bilek:{filt_kin.wrist_pitch:+5.0f}  |  Kiskac: {grip_txt}",
         (12, FRAME_H - 42),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.44,
@@ -264,10 +314,10 @@ def draw_camera_hud(
     )
     cv2.putText(
         vis,
-        "[C] CNN | [A] Sag/Sol | [G] El Kiskac | [V] Isi Haritasi | [H] Isik | [E] EMA | [+/-] Kare | [SPACE] Kiskac | [R] Sifirla",
+        "[K] Kalibre  |  [A] Sag/Sol  |  [G] El Kiskac  |  [V] Isi  |  [E] Filtre  |  [SPACE] Kiskac  |  [R] Sifirla  |  [Q] Cikis",
         (12, FRAME_H - 16),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.37,
+        0.38,
         (195, 202, 215),
         1,
         cv2.LINE_AA,
@@ -357,11 +407,14 @@ def make_studio_background() -> np.ndarray:
     return bg
 
 
-def run_headless_check(output_dir: Path) -> None:
+def run_headless_check(output_dir: Path, arm_style: str = "humanoid") -> None:
     """Kinematik dönüşümleri, EMA filtre gürültü azaltımını ve yan yana demo görüntüsünü doğrular."""
+    from src.simulation.arm_controller import CUSTOM_SCENE_PATH, HUMANOID_SCENE_PATH
+
     output_dir.mkdir(parents=True, exist_ok=True)
     mapper = ArmKinematicsMapper(ema_decay=0.70)
-    ctrl = RobotArmController(mode="SIM")
+    scene_p = CUSTOM_SCENE_PATH if arm_style == "classic" else HUMANOID_SCENE_PATH
+    ctrl = RobotArmController(mode="SIM", scene_path=scene_p)
 
     # 1. Temel insan kolu pozlarında kinematik doğruluk testi
     poses = [
@@ -378,32 +431,43 @@ def run_headless_check(output_dir: Path) -> None:
             f"  {name:<30} -> Taban:{raw_k.base_yaw:+6.1f} | Omuz:{raw_k.shoulder_pitch:+6.1f} | Dirsek:{raw_k.elbow_pitch:+6.1f}"
         )
 
-    # 2. EMA Titreme Azaltma Testi (Sabit kol + rastgele CNN piksel gürültüsü)
+    # 2. Filtre Karşılaştırma Testi (Ham vs EMA vs One-Euro: Sabit titreme + Hızlı hareket takibi)
     rng = np.random.default_rng(42)
-    mapper.reset()
-    mapper.ema.enabled = True
-    raw_elbows, filt_elbows = [], []
+    mapper_ema = ArmKinematicsMapper(ema_decay=0.70)
+    mapper_oe = ArmKinematicsMapper(ema_decay=0.70)
+    raw_s, ema_s, oe_s = [], [], []
     for _ in range(80):
         noisy_po = np.array([260.0, 200.0]) + rng.normal(0.0, 3.0, size=2)
         noisy_pd = np.array([330.0, 250.0]) + rng.normal(0.0, 3.0, size=2)
         noisy_pb = np.array([400.0, 210.0]) + rng.normal(0.0, 3.0, size=2)
-        rk, fk = mapper.keypoints_to_angles(noisy_po, noisy_pd, noisy_pb, roi_box=ROI_BOX)
-        raw_elbows.append(rk.elbow_pitch)
-        filt_elbows.append(fk.elbow_pitch)
+        rk_e, fk_e = mapper_ema.keypoints_to_angles(noisy_po, noisy_pd, noisy_pb, roi_box=ROI_BOX)
+        _, fk_o = mapper_oe.humanoid_to_angles(noisy_po, noisy_pd, noisy_pb, roi_box=ROI_BOX, dt=1.0 / 30.0)
+        raw_s.append(rk_e.elbow_pitch)
+        ema_s.append(fk_e.elbow_pitch)
+        oe_s.append(fk_o.elbow_pitch)
 
-    raw_std = float(np.std(raw_elbows[15:]))
-    filt_std = float(np.std(filt_elbows[15:]))
-    reduction_pct = (1.0 - filt_std / max(raw_std, 1e-6)) * 100.0
-    print(f"\n=== EMA FILTRE TITREME TESTI (0.7*eski + 0.3*tahmin) ===")
-    print(f"  Ham Aci Standart Sapmasi      : {raw_std:.2f} derece")
-    print(f"  EMA Filtreli Standart Sapma   : {filt_std:.2f} derece (Titreme azalimi: %{reduction_pct:.1f})")
+    raw_std = float(np.std(raw_s[15:]))
+    ema_std = float(np.std(ema_s[15:]))
+    oe_std = float(np.std(oe_s[15:]))
+    ema_red = (1.0 - ema_std / max(raw_std, 1e-6)) * 100.0
+    oe_red = (1.0 - oe_std / max(raw_std, 1e-6)) * 100.0
+    print("\n=== FILTRE KARSILASTIRMA TESTI (Sabit Kol + 3px CNN Gurultusu) ===")
+    print(f"  Ham (Filtresiz) Standart Sapma : {raw_std:.2f} derece")
+    print(f"  EMA (0.7 / 0.3) Standart Sapma : {ema_std:.2f} derece (Titreme azalimi: %{ema_red:.1f})")
+    print(f"  One-Euro Filter Standart Sapma : {oe_std:.2f} derece (Titreme azalimi: %{oe_red:.1f})")
 
     # 3. Yan yana (Kamera HUD + 3D MuJoCo Robot Kol) önizleme görseli üret
     bg = make_studio_background()
     pts = np.array([[265.0, 185.0], [330.0, 255.0], [405.0, 225.0]])
-    rk, fk = mapper.keypoints_to_angles(pts[0], pts[1], pts[2], roi_box=ROI_BOX)
-    ctrl.set_joint_angles_deg(fk.base_yaw, fk.shoulder_pitch, fk.elbow_pitch, gripper_open=True)
-    ctrl.step_physics(substeps=60)
+    mapper.reset()
+    if getattr(ctrl, "is_humanoid", False):
+        rk, fk = mapper.humanoid_to_angles(pts[0], pts[1], pts[2], roi_box=ROI_BOX, valid=True)
+    else:
+        rk, fk = mapper.keypoints_to_angles(pts[0], pts[1], pts[2], roi_box=ROI_BOX)
+    ctrl.set_joint_angles_deg(
+        fk.base_yaw, fk.shoulder_pitch, fk.elbow_pitch, fk.wrist_pitch, gripper_open=True, shoulder_roll=fk.shoulder_roll
+    )
+    ctrl.step_physics(substeps=80)
 
     cam_hud = draw_camera_hud(bg, pts, rk, fk, "FARE ISKELET TESTI", True, True, 60.0)
     renderer = mujoco.Renderer(ctrl.model, height=FRAME_H, width=FRAME_W)
@@ -424,9 +488,13 @@ def run_live_demo(
     output_mode: Literal["SIM", "ARDUINO"] = "SIM",
     camera_index: int = 0,
     checkpoint_path: Optional[str] = None,
+    arm_style: str = "humanoid",
 ) -> None:
     """Canlı kamera ekranı ve 3D robot kolu eşzamanlı çalıştırır."""
-    ctrl = RobotArmController(mode=output_mode)
+    from src.simulation.arm_controller import CUSTOM_SCENE_PATH, HUMANOID_SCENE_PATH
+
+    scene_p = CUSTOM_SCENE_PATH if arm_style == "classic" else HUMANOID_SCENE_PATH
+    ctrl = RobotArmController(mode=output_mode, scene_path=scene_p)
     mapper = ArmKinematicsMapper(ema_decay=0.70)
     skel = InteractiveSkeletonState()
     rng = np.random.default_rng()
@@ -438,25 +506,26 @@ def run_live_demo(
     cached_frame = studio_bg.copy()
 
     # Eğitilmiş PyTorch CNN modeli varsa otomatik yükle (RTX 4050 GPU)
+    root_dir = Path(__file__).resolve().parent
     predictor = None
-    default_ckpt = Path(checkpoint_path) if checkpoint_path else Path("outputs/best_heatmap_cnn.pth")
-    if not default_ckpt.exists() and Path("outputs/best_baseline_cnn.pth").exists():
-        default_ckpt = Path("outputs/best_baseline_cnn.pth")
+    default_ckpt = Path(checkpoint_path) if checkpoint_path else (root_dir / "outputs" / "best_heatmap_cnn.pth")
+    if not default_ckpt.exists() and (root_dir / "outputs" / "best_baseline_cnn.pth").exists():
+        default_ckpt = root_dir / "outputs" / "best_baseline_cnn.pth"
 
     if default_ckpt.exists():
         from src.models.predictor import ArmPosePredictor
 
         predictor = ArmPosePredictor(default_ckpt)
         source_mode = "CNN"
-        status_note = f"CNN Aktif: {default_ckpt.name} ({predictor.device.type.upper()})"
+        status_note = ""
     else:
         source_mode = "MOUSE"
-        status_note = "" if has_webcam else "Not: Webcam bulunamadi, studyo tuvali uzerinde calisiliyor."
+        status_note = "" if has_webcam else "Webcam bulunamadi, test tuvali acik."
 
     # Eğitilmiş El (Açık/Yumruk) Kıskaç CNN modeli varsa otomatik yükle
     hand_predictor = None
     hand_cnn_enabled = False
-    hand_ckpt = Path("outputs/best_hand_cnn.pth")
+    hand_ckpt = root_dir / "outputs" / "best_hand_cnn.pth"
     if hand_ckpt.exists():
         from src.models.hand_cnn import HandGripperPredictor, extract_hand_roi
 
@@ -475,14 +544,11 @@ def run_live_demo(
     arm_side_mode = "AUTO"  # "AUTO", "R", "L"
     enhance_lighting = False
     show_heatmap = False
+    stabilizer = KeypointStabilizer(max_jump_px=130.0, persist_frames=4)
     has_good_pts = False
     last_good_pts = skel.points.copy()
 
-    print("\n[BILGI] Canli Kamera -> Kinematik -> 3D Robot Kol demosu baslatildi!")
-    print("  -> Sol pencerede SOL TIK ile Omuz/Dirsek/Bilek noktalarini surukleyin")
-    print("     veya SAG TIK basili tutarak sadece bilegi gezdirin.")
-    print("  -> [T]: Gurultulu otomatik iskelet testi | [E]: EMA Titreme Filtresi Ac/Kapat")
-    print("  -> [SPACE]: Kiskac Ac/Kapat | [R]: Sahneyi Sifirla | [Q / ESC]: Cikis\n")
+    print("Uygulama baslatildi. Cikis: [Q / ESC]")
 
     with mujoco.viewer.launch_passive(
         ctrl.model,
@@ -495,11 +561,18 @@ def run_live_demo(
             viewer.cam.distance = 1.18
             viewer.cam.azimuth = 135.0
             viewer.cam.elevation = -24.0
+        elif getattr(ctrl, "is_humanoid", False):
+            # Dum-E ortalı TPS bakışı
+            viewer.cam.lookat[:] = [0.06, 0.0, 0.66]
+            viewer.cam.distance = 1.38
+            viewer.cam.azimuth = 38.0
+            viewer.cam.elevation = -20.0
         else:
-            viewer.cam.lookat[:] = [0.20, 0.0, 0.49]
-            viewer.cam.distance = 0.88
-            viewer.cam.azimuth = 138.0
-            viewer.cam.elevation = -22.0
+            # TPS Oyun Kamerası (Robotun tam arka karşısından +X yönüne, küplere doğru bakış)
+            viewer.cam.lookat[:] = [0.22, 0.0, 0.54]
+            viewer.cam.distance = 1.12
+            viewer.cam.azimuth = 0.0
+            viewer.cam.elevation = -24.0
 
         while viewer.is_running():
             now = time.perf_counter()
@@ -533,42 +606,45 @@ def run_live_demo(
                         enhance_lighting=enhance_lighting,
                         multi_scale=use_multi,
                     )
-                    if conf >= 0.14:
-                        last_good_pts = smooth_keypoints_2d(last_good_pts, raw_pts, conf, has_good_pts)
-                        has_good_pts = True
-                        pts = last_good_pts.copy()
-                    else:
-                        pts = last_good_pts.copy()
+                    pts, has_good_pts = stabilizer.update(raw_pts, conf)
+                    last_good_pts = pts.copy()
                 else:
                     pts = last_good_pts.copy()
 
                 # El (Açık / Yumruk) CNN ile kıskaç kontrolü
-                if hand_cnn_enabled and hand_predictor is not None and has_good_pts and conf >= 0.14:
+                if hand_cnn_enabled and hand_predictor is not None and has_good_pts and conf >= 0.18:
                     from src.models.hand_cnn import extract_hand_roi
 
                     hand_crop, hand_box_vis = extract_hand_roi(frame, pts[1], pts[2], out_size=96)
                     if new_cam_frame or not has_webcam:
                         is_open, open_prob = hand_predictor.predict(hand_crop)
                         ctrl.gripper_open = is_open
-                    hand_label_vis = f"El: {'ACIK' if ctrl.gripper_open else 'YUMRUK'}"
+                    hand_label_vis = "El: Acik" if ctrl.gripper_open else "El: Kapali"
 
-                side_lbl = f"{predictor.last_side}({arm_side_mode})"
-                mode_label = f"CANLI CNN {side_lbl} | Guven:{conf:.2f}" if conf >= 0.14 else f"KOL ARANIYOR ({arm_side_mode}) | Guven:{conf:.2f}"
+                side_lbl = f"{predictor.last_side}" if arm_side_mode == "AUTO" else arm_side_mode
+                mode_label = f"CNN ({side_lbl}) | Guven: {conf:.2f}" if has_good_pts else f"Kol Araniyor ({conf:.2f})"
             elif source_mode == "NOISY_TEST":
                 pts = generate_auto_noisy_keypoints(now - start_t, rng, add_jitter=True)
-                mode_label = "OTOMATIK GURULTU TESTI"
+                mode_label = "Gurultu Testi"
             else:
                 pts = skel.points.copy()
-                mode_label = "FARE ISKELET KONTROLU"
+                mode_label = "Fare Modu"
 
-            raw_kin, filt_kin = mapper.keypoints_to_angles(pts[0], pts[1], pts[2], roi_box=roi_box)
+            if getattr(ctrl, "is_humanoid", False):
+                pts_ok = has_good_pts if source_mode == "CNN" else True
+                raw_kin, filt_kin = mapper.humanoid_to_angles(
+                    pts[0], pts[1], pts[2], roi_box=roi_box, valid=pts_ok, dt=dt
+                )
+            else:
+                raw_kin, filt_kin = mapper.keypoints_to_angles(pts[0], pts[1], pts[2], roi_box=roi_box)
             active_kin = filt_kin if mapper.ema.enabled else raw_kin
-
             ctrl.set_joint_angles_deg(
                 base_yaw=active_kin.base_yaw,
                 shoulder_pitch=active_kin.shoulder_pitch,
                 elbow_pitch=active_kin.elbow_pitch,
+                wrist_pitch=active_kin.wrist_pitch,
                 gripper_open=ctrl.gripper_open,
+                shoulder_roll=active_kin.shoulder_roll,
             )
             # Gerçek zamanlı fizik adımı (dt'ye uyumlu, kasma/yavaş çekim olmadan 1.0x hız)
             real_substeps = max(4, min(20, int(round(dt / 0.002))))
@@ -588,9 +664,12 @@ def run_live_demo(
                 heatmap_overlay=(predictor.last_heatmap if (show_heatmap and source_mode == "CNN" and predictor is not None) else None),
                 hand_box=hand_box_vis,
                 hand_label=hand_label_vis,
+                calib_x=mapper.calib_center_x,
                 status_note=status_note,
             )
             cv2.imshow(CAM_WIN, vis)
+            if cv2.getWindowProperty(CAM_WIN, cv2.WND_PROP_VISIBLE) < 1:
+                break
 
             key = cv2.waitKey(1) & 0xFF
             if key in (27, ord("q"), ord("Q")):
@@ -618,8 +697,12 @@ def run_live_demo(
                         status_note = f"CNN Aktif: {ckpt.name} ({predictor.device.type.upper()})"
                     else:
                         status_note = "Bilgi: CNN modeli henuz egitilmedi (train.py tamamlaninca aktif olur)."
+            elif key in (ord("k"), ord("K")):
+                mapper.calibrate_center(pts[2], shoulder_xy=pts[0], elbow_xy=pts[1])
+                status_note = "Merkez ve kol uzunlugu kalibre edildi!"
             elif key in (ord("a"), ord("A")):
                 arm_side_mode = {"AUTO": "R", "R": "L", "L": "AUTO"}[arm_side_mode]
+                stabilizer.reset()
                 has_good_pts = False
                 mapper.reset()
             elif key in (ord("g"), ord("G")):
@@ -645,7 +728,9 @@ def run_live_demo(
             elif key in (ord("r"), ord("R")):
                 ctrl.reset_scene()
                 skel.reset()
+                stabilizer.reset()
                 mapper.reset()
+                mapper.clear_calibration()
 
     cam_stream.release()
     cv2.destroyAllWindows()
@@ -657,13 +742,15 @@ def main() -> None:
     parser.add_argument("--mode", choices=["SIM", "ARDUINO"], default="SIM", help="Cikti hedefi (SIM veya ARDUINO)")
     parser.add_argument("--camera", type=int, default=0, help="Webcam indeksi (varsayilan: 0)")
     parser.add_argument("--checkpoint", type=str, default=None, help="Egitilmis PyTorch CNN model dosyasi (.pth)")
+    parser.add_argument("--classic", action="store_true", help="Klasik masaustu 4-eksen robot kolu acar")
     parser.add_argument("--headless-check", action="store_true", help="Kinematik ve EMA dogrulama testini calistirir")
     args = parser.parse_args()
 
+    arm_style = "classic" if args.classic else "humanoid"
     if args.headless_check:
-        run_headless_check(Path(__file__).resolve().parent / "outputs")
+        run_headless_check(Path(__file__).resolve().parent / "outputs", arm_style=arm_style)
     else:
-        run_live_demo(output_mode=args.mode, camera_index=args.camera, checkpoint_path=args.checkpoint)
+        run_live_demo(output_mode=args.mode, camera_index=args.camera, checkpoint_path=args.checkpoint, arm_style=arm_style)
 
 
 if __name__ == "__main__":

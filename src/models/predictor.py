@@ -130,9 +130,9 @@ class ArmPosePredictor:
                 coords_t, conf_t = decode_heatmaps_soft_argmax(heatmaps)
 
             confs = [float(conf_t[i].mean().item()) for i in range(len(candidates))]
-            # Histerezis: önceki yönü küçük dalgalanmada koru
+            # Histerezis: sunum sırasında sağ/sol yönünün anlık değişmesini önle
             scored = [
-                c + (0.04 if candidates[i][1] == self.last_side else 0.0)
+                c + (0.12 if candidates[i][1] == self.last_side else 0.0)
                 for i, c in enumerate(confs)
             ]
             best_idx = int(np.argmax(scored))

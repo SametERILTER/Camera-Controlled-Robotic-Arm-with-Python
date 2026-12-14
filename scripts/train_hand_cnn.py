@@ -53,13 +53,20 @@ class HandOpenClosedDataset(Dataset):
         if self.augment:
             if np.random.rand() < 0.5:
                 rgb = cv2.flip(rgb, 1)
-            angle = float(np.random.uniform(-22.0, 22.0))
-            scale = float(np.random.uniform(0.88, 1.12))
+            angle = float(np.random.uniform(-28.0, 28.0))
+            scale = float(np.random.uniform(0.84, 1.16))
+            tx = float(np.random.uniform(-0.08, 0.08) * self.image_size)
+            ty = float(np.random.uniform(-0.08, 0.08) * self.image_size)
             mat = cv2.getRotationMatrix2D((self.image_size * 0.5, self.image_size * 0.5), angle, scale)
+            mat[0, 2] += tx
+            mat[1, 2] += ty
             rgb = cv2.warpAffine(rgb, mat, (self.image_size, self.image_size), borderMode=cv2.BORDER_REFLECT_101)
-            alpha = float(np.random.uniform(0.80, 1.20))
-            beta = float(np.random.uniform(-20.0, 20.0))
-            rgb = np.clip(rgb.astype(np.float32) * alpha + beta, 0.0, 255.0).astype(np.uint8)
+            alpha = float(np.random.uniform(0.75, 1.25))
+            beta = float(np.random.uniform(-25.0, 25.0))
+            ch_gain = np.random.uniform(0.90, 1.10, size=(1, 1, 3)).astype(np.float32)
+            rgb = np.clip(rgb.astype(np.float32) * alpha * ch_gain + beta, 0.0, 255.0).astype(np.uint8)
+            if np.random.rand() < 0.20:
+                rgb = cv2.GaussianBlur(rgb, (3, 3), 0.7)
 
         norm = (rgb.astype(np.float32) / 255.0 - IMAGENET_MEAN) / IMAGENET_STD
         chw = np.transpose(norm, (2, 0, 1))

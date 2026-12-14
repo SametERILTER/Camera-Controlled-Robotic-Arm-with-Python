@@ -15,15 +15,16 @@ import mujoco
 
 ASSETS_DIR = Path(__file__).resolve().parents[2] / "assets"
 CUSTOM_SCENE_PATH = ASSETS_DIR / "robot_arm_scene.xml"
-DEFAULT_SCENE_PATH = CUSTOM_SCENE_PATH
+HUMANOID_SCENE_PATH = ASSETS_DIR / "humanoid_arm_scene.xml"
+DEFAULT_SCENE_PATH = HUMANOID_SCENE_PATH if HUMANOID_SCENE_PATH.exists() else CUSTOM_SCENE_PATH
 
 
 class RobotArmController:
-    """Hem MuJoCo 3D simülasyonu (Franka Panda / Özel Kol) hem de Arduino seri haberleşmesini yöneten ortak sınıf."""
+    """Hem MuJoCo 3D simülasyonu (İnsansı Kol / Masaüstü Kol) hem de Arduino seri haberleşmesini yöneten ortak sınıf."""
 
     JOINT_LIMITS_DEG = {
         "base_yaw": (-90.0, 90.0),
-        "shoulder_pitch": (-35.0, 105.0),
+        "shoulder_pitch": (-35.0, 140.0),
         "elbow_pitch": (-20.0, 135.0),
         "wrist_pitch": (-95.0, 95.0),
     }
@@ -51,8 +52,25 @@ class RobotArmController:
         self.model = mujoco.MjModel.from_xml_path(str(self.scene_path))
         self.data = mujoco.MjData(self.model)
 
-        # Sahnenin Franka Emika Panda mı yoksa özel 4-eksen kol mu olduğunu otomatik algıla
+        # Sahnenin tipini otomatik algıla: humanoid_torso varsa insansı sağ kol, değilse klasik masaüstü kol
+        self.is_humanoid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "humanoid_torso") != -1
         self.is_panda = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "joint1") != -1
+        if self.is_humanoid:
+            self.JOINT_LIMITS_DEG = {
+                "base_yaw": (-90.0, 90.0),
+                "shoulder_pitch": (-15.0, 150.0),
+                "elbow_pitch": (-135.0, 135.0),
+                "wrist_pitch": (-130.0, 130.0),
+            }
+            self.HOME_ANGLES_DEG = {
+                "base_yaw": 0.0,
+                "shoulder_pitch": 45.0,
+                "elbow_pitch": 55.0,
+                "wrist_pitch": 0.0,
+            }
+            self._humanoid_roll_adr = self.model.jnt_qposadr[mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "shoulder_roll")]
+            self.shoulder_roll_deg: float = 0.0
+            self._init_ik()
 
         if self.is_panda:
             self._joint_qpos_adr = {
@@ -105,6 +123,15 @@ class RobotArmController:
         self.target_angles_deg = dict(self.HOME_ANGLES_DEG)
         self.gripper_open = True
 
+        if self.is_humanoid:
+            self.shoulder_roll_deg = 0.0
+            self.data.qpos[self._humanoid_roll_adr] = 0.0
+            for name, deg in self.HOME_ANGLES_DEG.items():
+                self.data.qpos[self._joint_qpos_adr[name]] = np.deg2rad(deg)
+            self._apply_controls()
+            mujoco.mj_forward(self.model, self.data)
+            return
+
         if self.is_panda:
             j1, j2, j4, j6 = self._to_panda_rad()
             self.data.qpos[self._joint_qpos_adr["base_yaw"]] = j1
@@ -130,6 +157,7 @@ class RobotArmController:
         elbow_pitch: float,
         wrist_pitch: Optional[float] = None,
         gripper_open: Optional[bool] = None,
+        shoulder_roll: float = 0.0,
     ) -> None:
         """Robot kolun hedef eklem açılarını (derece cinsinden) günceller."""
         b = float(np.clip(base_yaw, *self.JOINT_LIMITS_DEG["base_yaw"]))
@@ -137,13 +165,16 @@ class RobotArmController:
         e = float(np.clip(elbow_pitch, *self.JOINT_LIMITS_DEG["elbow_pitch"]))
 
         if wrist_pitch is None:
-            wrist_pitch = 95.0 - (s + e) * 0.65
+            # Kıskacı küpleri kolayca kavrayacak şekilde aşağı/ileri (toplam ~160°) yönlendir
+            wrist_pitch = 160.0 - (s + e)
         w = float(np.clip(wrist_pitch, *self.JOINT_LIMITS_DEG["wrist_pitch"]))
 
         self.target_angles_deg["base_yaw"] = b
         self.target_angles_deg["shoulder_pitch"] = s
         self.target_angles_deg["elbow_pitch"] = e
         self.target_angles_deg["wrist_pitch"] = w
+        if self.is_humanoid:
+            self.shoulder_roll_deg = float(np.clip(shoulder_roll, -95.0, 95.0))
 
         if gripper_open is not None:
             self.gripper_open = bool(gripper_open)
@@ -170,6 +201,99 @@ class RobotArmController:
             self.data.ctrl[2] = np.deg2rad(self.target_angles_deg["elbow_pitch"])
             self.data.ctrl[3] = np.deg2rad(self.target_angles_deg["wrist_pitch"])
             self.data.ctrl[4] = 0.028 if self.gripper_open else -0.020
+            if self.is_humanoid:
+                self.data.ctrl[5] = np.deg2rad(self.shoulder_roll_deg)
+
+    # ------------------------------------------------------------------
+    # TERS KINEMATIK (IK): Kiskac ucunu istenen 3D noktaya goturen eklem acilari
+    # ------------------------------------------------------------------
+    IK_JOINTS = ("base_yaw", "shoulder_pitch", "shoulder_roll", "elbow_pitch", "wrist_pitch")
+    TOOL_LEN = 0.072  # Bilek ekseni -> kiskac ucu (ee_tip) mesafesi
+    IK_HOME_TARGET = np.array([0.16, -0.10, 0.80])  # Baslangic: kiskac platformun ustunde, ortada
+
+    def _init_ik(self) -> None:
+        ids = [mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, n) for n in self.IK_JOINTS]
+        self._ik_qadr = np.array([self.model.jnt_qposadr[i] for i in ids])
+        self._ik_dadr = np.array([self.model.jnt_dofadr[i] for i in ids])
+        # Dum-E dirsek-yukari (elbow-up) dogal aci sinirlari (roll sifira yakin tutulur)
+        lo = np.deg2rad([-90.0, 25.0, -10.0, -140.0, -130.0])
+        hi = np.deg2rad([90.0, 150.0, 10.0, -10.0, 130.0])
+        self._ik_lo, self._ik_hi = lo, hi
+        self._ik_rest = np.deg2rad([10.0, 125.0, 0.0, -85.0, -40.0])  # Dum-E dik, dirsek yukarida durus
+        self._ik_home = np.deg2rad([
+            self.HOME_ANGLES_DEG["base_yaw"], self.HOME_ANGLES_DEG["shoulder_pitch"], 0.0,
+            self.HOME_ANGLES_DEG["elbow_pitch"], self.HOME_ANGLES_DEG["wrist_pitch"],
+        ])
+        self._ik_q = self._ik_home.copy()
+        self._ik_data = mujoco.MjData(self.model)
+        self._ik_site = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "ee_tip")
+        self._ik_jacp = np.zeros((3, self.model.nv))
+        self._ik_jacr = np.zeros((3, self.model.nv))
+        sh_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "shoulder_abduct_body")
+        mujoco.mj_kinematics(self.model, self._ik_data)
+        self._ik_shoulder = self._ik_data.xpos[sh_id].copy()
+
+    def clamp_reach(self, target: np.ndarray) -> np.ndarray:
+        """Ulasilamayan hedefleri omuz merkezli erisim kuresinin icine ceker (kol savrulmaz)."""
+        wrist = np.asarray(target, dtype=np.float64) + np.array([0.0, 0.0, self.TOOL_LEN])
+        v = wrist - self._ik_shoulder
+        n = float(np.linalg.norm(v))
+        n_c = float(np.clip(n, 0.14, 0.47))
+        if n > 1e-6 and n_c != n:
+            wrist = self._ik_shoulder + v * (n_c / n)
+        return wrist - np.array([0.0, 0.0, self.TOOL_LEN])
+
+    def solve_ik(self, target: np.ndarray, iters: int = 24) -> np.ndarray:
+        """
+        Sonumlu en kucuk kareler (Damped Least Squares) IK:
+          (J^T J + (lambda^2 + w_r^2) I) dq = J^T e + w_r^2 (q_rest - q)
+        e = [konum hatasi ; kiskacin asagi bakma yonelim hatasi]
+        """
+        d = self._ik_data
+        q = self._ik_q.copy()
+        # Kup yuksekliginde kiskac tam asagi bakar; kol yukari kalktikca (insan eli gibi) one dogru egilir
+        lift = float(np.clip((target[2] - 0.72) / 0.20, 0.0, 1.0))
+        down = np.array([1.1 * lift, 0.0, -1.0])
+        down /= np.linalg.norm(down)
+        w_o, lam, w_r = 0.12, 0.018, 0.025
+        eye = np.eye(len(q))
+        for _ in range(iters):
+            d.qpos[self._ik_qadr] = q
+            mujoco.mj_kinematics(self.model, d)
+            mujoco.mj_comPos(self.model, d)
+            p = d.site_xpos[self._ik_site]
+            tool = -d.site_xmat[self._ik_site].reshape(3, 3)[:, 2]
+            e_p = target - p
+            e_o = np.cross(tool, down)
+            if np.linalg.norm(e_p) < 1e-3 and np.linalg.norm(e_o) < 0.02:
+                break
+            mujoco.mj_jacSite(self.model, d, self._ik_jacp, self._ik_jacr, self._ik_site)
+            J = np.vstack([self._ik_jacp[:, self._ik_dadr], w_o * self._ik_jacr[:, self._ik_dadr]])
+            e = np.concatenate([e_p, w_o * e_o])
+            A = J.T @ J + (lam ** 2 + w_r ** 2) * eye
+            b = J.T @ e + (w_r ** 2) * (self._ik_rest - q)
+            dq = np.linalg.solve(A, b)
+            dq_n = float(np.linalg.norm(dq))
+            if dq_n > 0.25:
+                dq *= 0.25 / dq_n
+            q = np.clip(q + dq, self._ik_lo, self._ik_hi)
+        self._ik_q = q
+        return q
+
+    def set_tool_target(self, target: np.ndarray, gripper_open: Optional[bool] = None) -> Dict[str, float]:
+        """Kiskac ucunu 3D hedefe goturur; hesaplanan eklem acilarini (derece) dondurur."""
+        tgt = self.clamp_reach(np.asarray(target, dtype=np.float64))
+        q_deg = np.rad2deg(self.solve_ik(tgt))
+        angles = dict(zip(self.IK_JOINTS, (float(a) for a in q_deg)))
+        self.set_joint_angles_deg(
+            base_yaw=angles["base_yaw"],
+            shoulder_pitch=angles["shoulder_pitch"],
+            elbow_pitch=angles["elbow_pitch"],
+            wrist_pitch=angles["wrist_pitch"],
+            gripper_open=gripper_open,
+            shoulder_roll=angles["shoulder_roll"],
+        )
+        return angles
 
     def _send_to_arduino(self) -> None:
         """Açıları 0-180 derece servo aralığına ölçekleyip seri porttan gönderir."""

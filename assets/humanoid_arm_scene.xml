@@ -1,0 +1,242 @@
+<mujoco model="humanoid_right_arm_lab">
+  <compiler angle="degree" coordinate="local" inertiafromgeom="true"/>
+
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic" impratio="5"/>
+
+  <visual>
+    <headlight diffuse="0.48 0.50 0.54" ambient="0.32 0.34 0.38" specular="0.40 0.42 0.45"/>
+    <rgba haze="0.16 0.20 0.26 1"/>
+    <global azimuth="0" elevation="-20" offwidth="1280" offheight="780"/>
+    <quality shadowsize="2048" numslices="16" offsamples="1"/>
+    <map znear="0.02" zfar="20" shadowclip="2.5"/>
+  </visual>
+
+  <default>
+    <joint damping="2.2" armature="0.03" frictionloss="0.04"/>
+    <geom condim="4" friction="1.1 0.01 0.002" solimp="0.95 0.99 0.001" solref="0.01 1"/>
+    <position kp="85" kv="9"/>
+  </default>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.26 0.33 0.42" rgb2="0.12 0.16 0.22" width="512" height="3072"/>
+    <texture name="floor_tex" type="2d" builtin="checker" rgb1="0.18 0.20 0.23" rgb2="0.21 0.23 0.27" width="512" height="512" mark="edge" markrgb="0.26 0.30 0.36"/>
+    <texture name="wood_tex" type="2d" builtin="checker" rgb1="0.52 0.39 0.27" rgb2="0.49 0.36 0.25" width="256" height="256" mark="edge" markrgb="0.40 0.29 0.20"/>
+    <texture name="mat_tex" type="2d" builtin="checker" rgb1="0.15 0.18 0.22" rgb2="0.18 0.21 0.26" width="256" height="256" mark="edge" markrgb="0.24 0.32 0.40"/>
+
+    <material name="floor_mat" texture="floor_tex" texrepeat="8 8" texuniform="true" reflectance="0.08"/>
+    <material name="desk_wood_mat" texture="wood_tex" texrepeat="4 4" texuniform="true" reflectance="0.05" shininess="0.25"/>
+    <material name="work_mat" texture="mat_tex" texrepeat="6 6" texuniform="true" reflectance="0.03" shininess="0.15"/>
+    <material name="table_frame_mat" rgba="0.12 0.13 0.16 1" specular="0.4" shininess="0.5"/>
+
+    <material name="cobot_white" rgba="0.80 0.83 0.87 1" specular="0.55" shininess="0.65"/>
+    <material name="visor_glass" rgba="0.06 0.08 0.11 1" specular="0.85" shininess="0.90"/>
+    <material name="graphite_metal" rgba="0.22 0.25 0.29 1" specular="0.60" shininess="0.65"/>
+    <material name="dark_steel" rgba="0.13 0.15 0.18 1" specular="0.65" shininess="0.70"/>
+    <material name="brushed_alu" rgba="0.58 0.62 0.68 1" specular="0.72" shininess="0.78"/>
+    <material name="copper_accent" rgba="0.86 0.44 0.16 1" specular="0.55" shininess="0.60"/>
+    <material name="dum_e_yellow" rgba="0.95 0.72 0.10 1" specular="0.45" shininess="0.55"/>
+    <material name="led_teal" rgba="0.10 0.78 0.80 1" emission="0.40"/>
+    <material name="rubber_grip" rgba="0.08 0.08 0.10 1" specular="0.1" shininess="0.1"/>
+
+    <material name="tray_wall_mat" rgba="0.08 0.65 0.56 1" specular="0.25" shininess="0.35"/>
+    <material name="tray_floor_mat" rgba="0.10 0.75 0.65 0.45"/>
+    <material name="cube_red_mat" rgba="0.94 0.24 0.24 1" specular="0.35" shininess="0.45"/>
+    <material name="cube_blue_mat" rgba="0.22 0.56 0.96 1" specular="0.35" shininess="0.45"/>
+    <material name="cube_gold_mat" rgba="0.97 0.76 0.16 1" specular="0.35" shininess="0.45"/>
+  </asset>
+
+  <worldbody>
+    <light name="key_light" pos="0.7 -0.8 2.0" dir="-0.25 0.40 -0.88" diffuse="0.95 0.92 0.86" specular="0.45 0.45 0.45" castshadow="true"/>
+    <light name="fill_light" pos="0.6 1.0 1.6" dir="-0.25 -0.50 -0.82" diffuse="0.45 0.56 0.70" specular="0.20 0.22 0.25" castshadow="false"/>
+    <light name="back_rim" pos="-1.0 0.0 1.5" dir="0.65 0.0 -0.76" diffuse="0.35 0.48 0.58" specular="0.25 0.25 0.25" castshadow="false"/>
+
+    <!-- TPS Over-Right-Shoulder Camera (Centered on Dum-E + Elevated Platform + Cubes) -->
+    <camera name="demo_cam" pos="-0.82 -0.68 1.18" xyaxes="0.62 -0.78 0 0.35 0.28 0.89" fovy="54"/>
+
+    <!-- Lab Floor -->
+    <geom name="floor" type="plane" size="4 4 0.1" material="floor_mat"/>
+
+    <!-- Workbench (Back edge at x=-0.03 so Dum-E wheeled base sits cleanly behind it) -->
+    <body name="workbench" pos="0.33 0 0">
+      <geom name="table_top" type="box" pos="0 0 0.38" size="0.36 0.54 0.02" material="desk_wood_mat"/>
+      <geom name="table_rim" type="box" pos="0 0 0.358" size="0.365 0.545 0.006" material="table_frame_mat"/>
+      <geom name="leg_fl" type="cylinder" pos="0.30 0.48 0.18" size="0.024 0.18" material="table_frame_mat"/>
+      <geom name="leg_fr" type="cylinder" pos="0.30 -0.48 0.18" size="0.024 0.18" material="table_frame_mat"/>
+      <geom name="leg_bl" type="cylinder" pos="-0.30 0.48 0.18" size="0.024 0.18" material="table_frame_mat"/>
+      <geom name="leg_br" type="cylinder" pos="-0.30 -0.48 0.18" size="0.024 0.18" material="table_frame_mat"/>
+
+      <geom name="pick_mat" type="box" pos="-0.06 0 0.407" size="0.28 0.44 0.007" material="work_mat" friction="1.2 0.01 0.002"/>
+
+      <!-- Elevated Air-Level Pick Pedestal (Centered slightly right of tray, z=0.64) -->
+      <geom name="air_stand_base" type="cylinder" pos="-0.08 -0.04 0.422" size="0.065 0.010" material="dark_steel"/>
+      <geom name="air_stand_col" type="cylinder" pos="-0.08 -0.04 0.525" size="0.022 0.105" material="brushed_alu"/>
+      <geom name="air_pick_deck" type="box" pos="-0.08 -0.04 0.632" size="0.115 0.165 0.008" material="graphite_metal" friction="1.4 0.01 0.002"/>
+      <geom name="air_pick_trim" type="box" pos="-0.08 -0.04 0.624" size="0.118 0.168 0.003" material="led_teal" contype="0" conaffinity="0"/>
+
+      <!-- Elevated Target Tray Stand (Left side of table, z=0.635) -->
+      <geom name="tray_stand_base" type="cylinder" pos="-0.14 0.24 0.422" size="0.055 0.010" material="dark_steel"/>
+      <geom name="tray_stand_col" type="cylinder" pos="-0.14 0.24 0.525" size="0.020 0.105" material="brushed_alu"/>
+      <body name="target_tray" pos="-0.14 0.24 0.635">
+        <geom name="tray_base" type="box" pos="0 0 0.002" size="0.09 0.09 0.002" material="tray_floor_mat"/>
+        <geom name="tray_wall_n" type="box" pos="0.087 0 0.014" size="0.004 0.09 0.014" material="tray_wall_mat"/>
+        <geom name="tray_wall_s" type="box" pos="-0.087 0 0.014" size="0.004 0.09 0.014" material="tray_wall_mat"/>
+        <geom name="tray_wall_e" type="box" pos="0 0.087 0.014" size="0.09 0.004 0.014" material="tray_wall_mat"/>
+        <geom name="tray_wall_w" type="box" pos="0 -0.087 0.014" size="0.09 0.004 0.014" material="tray_wall_mat"/>
+      </body>
+    </body>
+
+    <!-- ================= IRON MAN DUM-E SINGLE-ARM ROBOTIC PEDESTAL ================= -->
+    <body name="humanoid_torso" pos="-0.46 0.0 0.0">
+      <!-- Heavy Wheeled Chassis + 4 Omni-Wheel Pods -->
+      <geom name="base_chassis" type="box" pos="0 0 0.085" size="0.14 0.14 0.032" material="dark_steel"/>
+      <geom name="base_trim_f" type="box" pos="0.142 0 0.085" size="0.005 0.095 0.018" material="cobot_white" contype="0" conaffinity="0"/>
+      <geom name="base_trim_b" type="box" pos="-0.142 0 0.085" size="0.005 0.095 0.018" material="cobot_white" contype="0" conaffinity="0"/>
+      <geom name="base_trim_l" type="box" pos="0 0.142 0.085" size="0.095 0.005 0.018" material="cobot_white" contype="0" conaffinity="0"/>
+      <geom name="base_trim_r" type="box" pos="0 -0.142 0.085" size="0.095 0.005 0.018" material="cobot_white" contype="0" conaffinity="0"/>
+
+      <!-- 4 Corner Outriggers & Omni-Wheels -->
+      <geom name="outrigger_fl" type="box" pos="0.12 0.12 0.068" euler="0 0 45" size="0.055 0.028 0.018" material="graphite_metal" contype="0" conaffinity="0"/>
+      <geom name="outrigger_fr" type="box" pos="0.12 -0.12 0.068" euler="0 0 -45" size="0.055 0.028 0.018" material="graphite_metal" contype="0" conaffinity="0"/>
+      <geom name="outrigger_bl" type="box" pos="-0.12 0.12 0.068" euler="0 0 -45" size="0.055 0.028 0.018" material="graphite_metal" contype="0" conaffinity="0"/>
+      <geom name="outrigger_br" type="box" pos="-0.12 -0.12 0.068" euler="0 0 45" size="0.055 0.028 0.018" material="graphite_metal" contype="0" conaffinity="0"/>
+      <geom name="wheel_fl" type="cylinder" pos="0.14 0.14 0.042" euler="90 0 45" size="0.042 0.022" material="rubber_grip" contype="0" conaffinity="0"/>
+      <geom name="wheel_fr" type="cylinder" pos="0.14 -0.14 0.042" euler="90 0 -45" size="0.042 0.022" material="rubber_grip" contype="0" conaffinity="0"/>
+      <geom name="wheel_bl" type="cylinder" pos="-0.14 0.14 0.042" euler="90 0 -45" size="0.042 0.022" material="rubber_grip" contype="0" conaffinity="0"/>
+      <geom name="wheel_br" type="cylinder" pos="-0.14 -0.14 0.042" euler="90 0 45" size="0.042 0.022" material="rubber_grip" contype="0" conaffinity="0"/>
+
+      <!-- Central Turret Column & Rear Counterweight -->
+      <geom name="turret_ring" type="cylinder" pos="-0.02 0 0.132" size="0.115 0.018" material="graphite_metal"/>
+      <geom name="turret_column" type="cylinder" pos="-0.02 0 0.41" size="0.082 0.26" material="dark_steel"/>
+      <geom name="turret_panel_f" type="box" pos="0.060 0 0.32" size="0.014 0.048 0.065" material="graphite_metal" contype="0" conaffinity="0"/>
+      <geom name="rear_counterweight" type="box" pos="-0.13 0 0.49" euler="0 -10 0" size="0.065 0.072 0.078" material="dark_steel" contype="0" conaffinity="0"/>
+      <geom name="rear_cw_cap" type="box" pos="-0.145 0 0.565" euler="0 -10 0" size="0.055 0.062 0.012" material="graphite_metal" contype="0" conaffinity="0"/>
+
+      <!-- Forward-Leaning Turret Saddle & Yellow Dum-E Pivot Caps -->
+      <geom name="turret_saddle" type="box" pos="0.02 0 0.73" euler="0 22 0" size="0.055 0.042 0.095" material="graphite_metal" contype="0" conaffinity="0"/>
+      <geom name="turret_cap_l" type="cylinder" pos="0.095 0.078 0.840" euler="90 0 0" size="0.030 0.014" material="dum_e_yellow" contype="0" conaffinity="0"/>
+      <geom name="turret_cap_r" type="cylinder" pos="0.095 -0.078 0.840" euler="90 0 0" size="0.030 0.014" material="dum_e_yellow" contype="0" conaffinity="0"/>
+
+      <!-- Turret-to-Boom Looped Black Hydraulic & Power Cables -->
+      <geom name="cable_t1" type="capsule" fromto="-0.06 0.035 0.56 -0.09 0.055 0.72" size="0.005" material="rubber_grip" contype="0" conaffinity="0"/>
+      <geom name="cable_t2" type="capsule" fromto="-0.09 0.055 0.72 0.02 0.052 0.82" size="0.005" material="rubber_grip" contype="0" conaffinity="0"/>
+      <geom name="cable_t3" type="capsule" fromto="-0.06 -0.035 0.56 -0.08 -0.052 0.70" size="0.005" material="rubber_grip" contype="0" conaffinity="0"/>
+      <geom name="cable_t4" type="capsule" fromto="-0.08 -0.052 0.70 0.02 -0.048 0.81" size="0.005" material="rubber_grip" contype="0" conaffinity="0"/>
+      <geom name="cable_t5" type="capsule" fromto="-0.04 0.015 0.62 -0.01 0.062 0.76" size="0.0045" material="rubber_grip" contype="0" conaffinity="0"/>
+
+      <!-- DUM-E MAIN BOOM / SHOULDER (True Turret Yaw + Elbow-Up Dum-E Kinematics) -->
+      <body name="shoulder_abduct_body" pos="0.095 0 0.84">
+        <joint name="base_yaw" type="hinge" axis="0 0 1" range="-90 90" damping="2.5"/>
+        <geom name="shoulder_mount" type="cylinder" fromto="0 -0.064 0 0 0.064 0" size="0.038" material="dark_steel" contype="0" conaffinity="0"/>
+
+        <!-- Joint 2: Shoulder Pitch (0 deg = down, +90 deg = horizontal +X, +145 deg = up) -->
+        <body name="upper_arm_pitch_body" pos="0 0 0">
+          <inertial pos="0 0 0" mass="0.08" diaginertia="0.0002 0.0002 0.0002"/>
+          <joint name="shoulder_pitch" type="hinge" axis="0 -1 0" range="-15 150" damping="3.0"/>
+
+          <!-- Shoulder Roll (kept gentle for clean non-twisting posture) -->
+          <body name="upper_arm" pos="0 0 0">
+            <joint name="shoulder_roll" type="hinge" axis="0 0 -1" range="-45 45" damping="1.8"/>
+
+            <!-- Twin Boom Plates + Dual Chrome Hydraulic Pistons (Dum-E Signature Look) -->
+            <geom name="boom_plate_l" type="box" pos="0 0.032 -0.13" size="0.028 0.009 0.135" material="graphite_metal"/>
+            <geom name="boom_plate_r" type="box" pos="0 -0.032 -0.13" size="0.028 0.009 0.135" material="graphite_metal"/>
+            <geom name="boom_spine" type="box" pos="0 0 -0.13" size="0.020 0.024 0.125" material="dark_steel" contype="0" conaffinity="0"/>
+
+            <!-- Left & Right Hydraulic Cylinders + Chrome Piston Rods -->
+            <geom name="hyd_rod_l" type="cylinder" fromto="0.036 0.048 -0.02 0.036 0.048 -0.11" size="0.008" material="brushed_alu" contype="0" conaffinity="0"/>
+            <geom name="hyd_cyl_l" type="cylinder" fromto="0.036 0.048 -0.11 0.036 0.048 -0.22" size="0.017" material="dark_steel" contype="0" conaffinity="0"/>
+            <geom name="hyd_rod_r" type="cylinder" fromto="0.036 -0.048 -0.02 0.036 -0.048 -0.11" size="0.008" material="brushed_alu" contype="0" conaffinity="0"/>
+            <geom name="hyd_cyl_r" type="cylinder" fromto="0.036 -0.048 -0.11 0.036 -0.048 -0.22" size="0.017" material="dark_steel" contype="0" conaffinity="0"/>
+
+            <!-- Finned Rear Servo Motor at Elbow Base -->
+            <geom name="elbow_servo_box" type="box" pos="-0.042 0 -0.225" size="0.028 0.032 0.038" material="dark_steel" contype="0" conaffinity="0"/>
+            <geom name="elbow_servo_fin1" type="box" pos="-0.072 0 -0.212" size="0.005 0.028 0.004" material="graphite_metal" contype="0" conaffinity="0"/>
+            <geom name="elbow_servo_fin2" type="box" pos="-0.072 0 -0.225" size="0.005 0.028 0.004" material="graphite_metal" contype="0" conaffinity="0"/>
+            <geom name="elbow_servo_fin3" type="box" pos="-0.072 0 -0.238" size="0.005 0.028 0.004" material="graphite_metal" contype="0" conaffinity="0"/>
+
+            <!-- Boom Looped Cables -->
+            <geom name="boom_cable_1" type="capsule" fromto="-0.025 0.042 -0.06 -0.048 0.048 -0.14" size="0.0045" material="rubber_grip" contype="0" conaffinity="0"/>
+            <geom name="boom_cable_2" type="capsule" fromto="-0.048 0.048 -0.14 -0.028 0.042 -0.22" size="0.0045" material="rubber_grip" contype="0" conaffinity="0"/>
+            <geom name="boom_cable_3" type="capsule" fromto="-0.025 -0.042 -0.06 -0.048 -0.048 -0.14" size="0.0045" material="rubber_grip" contype="0" conaffinity="0"/>
+            <geom name="boom_cable_4" type="capsule" fromto="-0.048 -0.048 -0.14 -0.028 -0.042 -0.22" size="0.0045" material="rubber_grip" contype="0" conaffinity="0"/>
+
+          <!-- Joint 3: Elbow Pitch (+ bends UP/FORWARD like human elbow, - bends DOWN) -->
+          <body name="forearm" pos="0 0 -0.26">
+            <joint name="elbow_pitch" type="hinge" axis="0 -1 0" range="-135 135" damping="2.2"/>
+            <geom name="elbow_motor" type="cylinder" fromto="0 -0.040 0 0 0.040 0" size="0.028" material="graphite_metal"/>
+            <geom name="elbow_collar" type="cylinder" pos="0 0 -0.038" size="0.024 0.018" material="dark_steel" contype="0" conaffinity="0"/>
+            <geom name="forearm_boom" type="capsule" fromto="0 0 -0.02 0 0 -0.24" size="0.015" material="dark_steel"/>
+            <geom name="forearm_band" type="cylinder" pos="0 0 -0.14" size="0.018 0.012" material="graphite_metal" contype="0" conaffinity="0"/>
+
+            <!-- Hanging Cables along Forearm to Wrist -->
+            <geom name="forearm_cable_1" type="capsule" fromto="0.022 0.018 -0.03 0.036 0.024 -0.13" size="0.004" material="rubber_grip" contype="0" conaffinity="0"/>
+            <geom name="forearm_cable_2" type="capsule" fromto="0.036 0.024 -0.13 0.020 0.018 -0.23" size="0.004" material="rubber_grip" contype="0" conaffinity="0"/>
+            <geom name="forearm_cable_3" type="capsule" fromto="-0.020 -0.018 -0.04 -0.034 -0.022 -0.14" size="0.004" material="rubber_grip" contype="0" conaffinity="0"/>
+            <geom name="forearm_cable_4" type="capsule" fromto="-0.034 -0.022 -0.14 -0.018 -0.018 -0.23" size="0.004" material="rubber_grip" contype="0" conaffinity="0"/>
+
+            <!-- Joint 4: Dum-E Conical Wrist Pod & 2-Finger Claw -->
+            <body name="wrist" pos="0 0 -0.24">
+              <joint name="wrist_pitch" type="hinge" axis="0 -1 0" range="-130 130" damping="1.2"/>
+              <geom name="wrist_servo" type="cylinder" fromto="0 -0.028 0 0 0.028 0" size="0.022" material="graphite_metal"/>
+              <geom name="wrist_flange" type="cylinder" pos="0 0 -0.016" size="0.034 0.008" material="dark_steel" contype="0" conaffinity="0"/>
+              <geom name="wrist_pod" type="cylinder" pos="0 0 -0.028" size="0.026 0.014" material="graphite_metal"/>
+              <geom name="gripper_base" type="box" pos="0 0 -0.036" size="0.018 0.056 0.010" material="dark_steel"/>
+
+              <!-- Parallel Gripper Fingers pointing along -Z -->
+              <body name="left_finger" pos="0 0.030 -0.038">
+                <joint name="finger_left" type="slide" axis="0 1 0" range="-0.020 0.030" damping="0.4" frictionloss="0.005"/>
+                <geom name="finger_l_bar" type="box" pos="0 0 -0.028" size="0.010 0.005 0.028" material="brushed_alu"/>
+                <geom name="finger_l_pad" type="box" pos="0 -0.004 -0.042" size="0.012 0.0035 0.016" material="rubber_grip" friction="1.8 0.02 0.005"/>
+              </body>
+
+              <body name="right_finger" pos="0 -0.030 -0.038">
+                <joint name="finger_right" type="slide" axis="0 -1 0" range="-0.020 0.030" damping="0.4" frictionloss="0.005"/>
+                <geom name="finger_r_bar" type="box" pos="0 0 -0.028" size="0.010 0.005 0.028" material="brushed_alu"/>
+                <geom name="finger_r_pad" type="box" pos="0 0.004 -0.042" size="0.012 0.0035 0.016" material="rubber_grip" friction="1.8 0.02 0.005"/>
+              </body>
+
+              <site name="ee_tip" pos="0 0 -0.072" size="0.005" rgba="0.08 0.88 0.86 0.0"/>
+            </body>
+          </body>
+        </body>
+        </body>
+      </body>
+    </body>
+
+    <!-- ================= PICKABLE CUBES ON ELEVATED AIR PLATFORM (z=0.666) ================= -->
+    <body name="cube_red" pos="0.24 -0.04 0.666">
+      <freejoint name="cube_red_joint"/>
+      <geom name="cube_red_geom" type="box" size="0.026 0.026 0.026" mass="0.045" material="cube_red_mat" friction="1.6 0.02 0.005"/>
+    </body>
+
+    <body name="cube_blue" pos="0.24 -0.15 0.666">
+      <freejoint name="cube_blue_joint"/>
+      <geom name="cube_blue_geom" type="box" size="0.026 0.026 0.026" mass="0.045" material="cube_blue_mat" friction="1.6 0.02 0.005"/>
+    </body>
+
+    <body name="cube_yellow" pos="0.26 0.07 0.666">
+      <freejoint name="cube_yellow_joint"/>
+      <geom name="cube_yellow_geom" type="box" size="0.024 0.024 0.024" mass="0.040" material="cube_gold_mat" friction="1.6 0.02 0.005"/>
+    </body>
+  </worldbody>
+
+  <contact>
+    <exclude body1="humanoid_torso" body2="shoulder_abduct_body"/>
+    <exclude body1="humanoid_torso" body2="upper_arm_pitch_body"/>
+    <exclude body1="humanoid_torso" body2="upper_arm"/>
+    <exclude body1="humanoid_torso" body2="forearm"/>
+  </contact>
+
+  <equality>
+    <joint joint1="finger_left" joint2="finger_right" polycoef="0 1 0 0 0"/>
+  </equality>
+
+  <actuator>
+    <position name="act_base" joint="base_yaw" ctrlrange="-1.58 1.58" kp="115" kv="11"/>
+    <position name="act_shoulder" joint="shoulder_pitch" ctrlrange="-0.27 2.62" kp="130" kv="12"/>
+    <position name="act_elbow" joint="elbow_pitch" ctrlrange="-2.36 2.36" kp="100" kv="10"/>
+    <position name="act_wrist" joint="wrist_pitch" ctrlrange="-2.27 2.27" kp="55" kv="5"/>
+    <position name="act_gripper" joint="finger_left" ctrlrange="-0.020 0.030" kp="180" kv="8"/>
+    <position name="act_shoulder_roll" joint="shoulder_roll" ctrlrange="-0.79 0.79" kp="80" kv="8"/>
+  </actuator>
+</mujoco>

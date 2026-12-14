@@ -29,9 +29,9 @@ from canli_demo import (
     FRAME_W,
     AsyncWebcamStream,
     DEFAULT_ROI_SIZE,
+    KeypointStabilizer,
     fit_frame_preserve_aspect,
     make_roi_box,
-    smooth_keypoints_2d,
 )
 from src.models.hand_cnn import extract_hand_roi
 from src.models.predictor import ArmPosePredictor
@@ -67,6 +67,7 @@ def main() -> None:
     last_save_t = 0.0
     save_interval = 0.08  # ~12 kare/sn (birbirinin aynısı kareleri önler)
 
+    stabilizer = KeypointStabilizer(max_jump_px=130.0, persist_frames=4)
     has_good = False
     last_pts = np.array([[480.0, 220.0], [520.0, 320.0], [580.0, 280.0]], dtype=np.float64)
     conf = 0.0
@@ -89,9 +90,7 @@ def main() -> None:
         frame = cached_frame
         if new_frame:
             raw_pts, conf = predictor.predict_on_mirrored_frame(frame, roi_box, arm_side=arm_side_mode, multi_scale=True)
-            if conf >= 0.14:
-                last_pts = smooth_keypoints_2d(last_pts, raw_pts, conf, has_good)
-                has_good = True
+            last_pts, has_good = stabilizer.update(raw_pts, conf)
 
         hand_crop, (hx1, hy1, hx2, hy2) = extract_hand_roi(frame, last_pts[1], last_pts[2], out_size=96)
 
@@ -158,6 +157,8 @@ def main() -> None:
         )
 
         cv2.imshow(WIN_NAME, vis)
+        if cv2.getWindowProperty(WIN_NAME, cv2.WND_PROP_VISIBLE) < 1:
+            break
         key = cv2.waitKey(1) & 0xFF
         if key in (27, ord("q"), ord("Q")):
             break
