@@ -64,9 +64,9 @@ class RobotArmController:
             }
             self.HOME_ANGLES_DEG = {
                 "base_yaw": 0.0,
-                "shoulder_pitch": 45.0,
-                "elbow_pitch": 55.0,
-                "wrist_pitch": 0.0,
+                "shoulder_pitch": 105.0,
+                "elbow_pitch": 25.0,
+                "wrist_pitch": -30.0,
             }
             self._humanoid_roll_adr = self.model.jnt_qposadr[mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "shoulder_roll")]
             self.shoulder_roll_deg: float = 0.0
@@ -93,6 +93,23 @@ class RobotArmController:
             self._ee_site_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "ee_tip")
 
         self._red_cube_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "cube_red")
+
+        # Paylaşımlı Kavrama Desteği (Edge-Triggered Grasp Assist):
+        # Sadece el Açık -> Kapalı geçişi yaptığında yakın küpü (7.5 cm tolerans) yakalar.
+        self.grasp_assist_enabled: bool = True
+        self.grasp_radius_m: float = 0.075
+        self._grasped_cube: Optional[str] = None
+        self._prev_gripper_open: bool = True
+        self._cube_handles: Dict[str, tuple[int, int, int]] = {}
+        for cname in ("cube_red", "cube_blue", "cube_yellow"):
+            bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, cname)
+            jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, f"{cname}_joint")
+            if bid != -1 and jid != -1:
+                self._cube_handles[cname] = (
+                    bid,
+                    int(self.model.jnt_qposadr[jid]),
+                    int(self.model.jnt_dofadr[jid]),
+                )
 
         self.target_angles_deg: Dict[str, float] = dict(self.HOME_ANGLES_DEG)
         self.gripper_open: bool = True
@@ -122,6 +139,8 @@ class RobotArmController:
         mujoco.mj_resetData(self.model, self.data)
         self.target_angles_deg = dict(self.HOME_ANGLES_DEG)
         self.gripper_open = True
+        self._grasped_cube = None
+        self._prev_gripper_open = True
 
         if self.is_humanoid:
             self.shoulder_roll_deg = 0.0
@@ -305,9 +324,48 @@ class RobotArmController:
         packet = f"{servo_base},{servo_shoulder},{servo_elbow},{servo_wrist},{servo_grip}\n"
         self._serial.write(packet.encode("ascii"))
 
+    def _update_grasp_assist(self) -> None:
+        """
+        Yalnızca el Açık -> Kapalı geçişi yaptığında 7.5 cm tolerans içindeki en yakın küpü yakalar.
+        El zaten kapalıyken küplerin yanından geçmek mıknatıs gibi yakalamaz; açılınca bırakır.
+        """
+        if not self.grasp_assist_enabled or not self._cube_handles:
+            self._grasped_cube = None
+            self._prev_gripper_open = self.gripper_open
+            return
+
+        just_closed = self._prev_gripper_open and (not self.gripper_open)
+        self._prev_gripper_open = self.gripper_open
+
+        if self.gripper_open:
+            if self._grasped_cube is not None:
+                _, _, vadr = self._cube_handles[self._grasped_cube]
+                self.data.qvel[vadr : vadr + 6] = 0.0
+                self._grasped_cube = None
+            return
+
+        ee_pos = self.get_end_effector_pos()
+        if just_closed and self._grasped_cube is None:
+            best_name: Optional[str] = None
+            best_dist = self.grasp_radius_m
+            for cname, (bid, _, _) in self._cube_handles.items():
+                d = float(np.linalg.norm(self.data.xpos[bid] - ee_pos))
+                if d <= best_dist:
+                    best_dist = d
+                    best_name = cname
+            self._grasped_cube = best_name
+
+        if self._grasped_cube is not None:
+            _, qadr, vadr = self._cube_handles[self._grasped_cube]
+            self.data.qpos[qadr : qadr + 3] = ee_pos
+            self.data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+            self.data.qvel[vadr : vadr + 6] = 0.0
+
     def step_physics(self, substeps: int = 8) -> None:
         for _ in range(substeps):
+            self._update_grasp_assist()
             mujoco.mj_step(self.model, self.data)
+        self._update_grasp_assist()
 
     def get_actual_angles_deg(self) -> Dict[str, float]:
         if self.is_panda:

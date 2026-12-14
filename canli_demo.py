@@ -233,6 +233,7 @@ def draw_camera_hud(
     hand_label: str = "",
     calib_x: Optional[float] = None,
     status_note: str = "",
+    tracking_active: bool = True,
 ) -> np.ndarray:
     """Kamera görüntüsü üzerine ROI kutusu, Omuz-Dirsek-Bilek iskeleti ve açı/FPS bilgilerini çizer."""
     rx1, ry1, rx2, ry2 = roi_box
@@ -262,7 +263,7 @@ def draw_camera_hud(
         cv2.LINE_AA,
     )
 
-    # İskelet Çizgileri: Tam Kol (Omuz -> Dirsek -> Bilek)
+    # İskelet Çizgileri: Tam Kol (Omuz -> Dirsek -> Bilek) — Bekleme modunda da hizalama için görünür
     p_o = tuple(np.round(pts[0]).astype(int))
     p_d = tuple(np.round(pts[1]).astype(int))
     p_b = tuple(np.round(pts[2]).astype(int))
@@ -291,6 +292,24 @@ def draw_camera_hud(
         cv2.rectangle(vis, (hx1, hy1), (hx2, hy2), hcol, 2)
         if hand_label:
             cv2.putText(vis, hand_label, (hx1, max(48, hy1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.44, hcol, 2, cv2.LINE_AA)
+
+    if not tracking_active:
+        # Üst bekleme şeridi: iskeleti kapatmadan robotun kilitli olduğunu bildirir
+        bw, bh = 590, 38
+        bx1 = (FRAME_W - bw) // 2
+        by1 = ry1 + 10
+        cv2.rectangle(vis, (bx1, by1), (bx1 + bw, by1 + bh), (18, 28, 42), -1)
+        cv2.rectangle(vis, (bx1, by1), (bx1 + bw, by1 + bh), (80, 210, 255), 2)
+        cv2.putText(
+            vis,
+            "ROBOT BEKLEMEDE - Hareketi baslatmak icin [ENTER] veya [S]",
+            (bx1 + 22, by1 + 25),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.54,
+            (235, 248, 255),
+            2,
+            cv2.LINE_AA,
+        )
 
     # Üst Bilgi Şeridi (Sade)
     cv2.rectangle(vis, (0, 0), (FRAME_W, 34), (22, 26, 34), -1)
@@ -544,11 +563,22 @@ def run_live_demo(
     arm_side_mode = "AUTO"  # "AUTO", "R", "L"
     enhance_lighting = False
     show_heatmap = False
+    tracking_active = False
     stabilizer = KeypointStabilizer(max_jump_px=130.0, persist_frames=4)
     has_good_pts = False
     last_good_pts = skel.points.copy()
+    raw_kin = KinematicResult(
+        base_yaw=ctrl.target_angles_deg["base_yaw"],
+        shoulder_pitch=ctrl.target_angles_deg["shoulder_pitch"],
+        elbow_pitch=ctrl.target_angles_deg["elbow_pitch"],
+        wrist_pitch=ctrl.target_angles_deg["wrist_pitch"],
+        servo_base_180=90.0,
+        interior_elbow=125.0,
+        shoulder_elev=0.0,
+    )
+    active_kin = raw_kin
 
-    print("Uygulama baslatildi. Cikis: [Q / ESC]")
+    print("Uygulama baslatildi (BEKLEMEDE). Algilamayi baslatmak icin [ENTER] veya [S] tusuna basin. Cikis: [Q / ESC]")
 
     with mujoco.viewer.launch_passive(
         ctrl.model,
@@ -611,41 +641,44 @@ def run_live_demo(
                 else:
                     pts = last_good_pts.copy()
 
-                # El (Açık / Yumruk) CNN ile kıskaç kontrolü
+                # El (Açık / Yumruk) CNN önizlemesi (beklemede de kutu görünür, sadece aktifken kıskacı sürer)
                 if hand_cnn_enabled and hand_predictor is not None and has_good_pts and conf >= 0.18:
                     from src.models.hand_cnn import extract_hand_roi
 
                     hand_crop, hand_box_vis = extract_hand_roi(frame, pts[1], pts[2], out_size=96)
                     if new_cam_frame or not has_webcam:
                         is_open, open_prob = hand_predictor.predict(hand_crop)
-                        ctrl.gripper_open = is_open
-                    hand_label_vis = "El: Acik" if ctrl.gripper_open else "El: Kapali"
+                        if tracking_active:
+                            ctrl.gripper_open = is_open
+                    hand_label_vis = "El: Acik" if (ctrl.gripper_open if tracking_active else hand_predictor.is_open) else "El: Kapali"
 
                 side_lbl = f"{predictor.last_side}" if arm_side_mode == "AUTO" else arm_side_mode
-                mode_label = f"CNN ({side_lbl}) | Guven: {conf:.2f}" if has_good_pts else f"Kol Araniyor ({conf:.2f})"
+                prefix = "" if tracking_active else "[BEKLEMEDE] "
+                mode_label = f"{prefix}CNN ({side_lbl}) | Guven: {conf:.2f}" if has_good_pts else f"{prefix}Kol Araniyor ({conf:.2f})"
             elif source_mode == "NOISY_TEST":
                 pts = generate_auto_noisy_keypoints(now - start_t, rng, add_jitter=True)
-                mode_label = "Gurultu Testi"
+                mode_label = "Gurultu Testi" if tracking_active else "[BEKLEMEDE] Gurultu Testi"
             else:
                 pts = skel.points.copy()
-                mode_label = "Fare Modu"
+                mode_label = "Fare Modu" if tracking_active else "[BEKLEMEDE] Fare Modu"
 
-            if getattr(ctrl, "is_humanoid", False):
-                pts_ok = has_good_pts if source_mode == "CNN" else True
-                raw_kin, filt_kin = mapper.humanoid_to_angles(
-                    pts[0], pts[1], pts[2], roi_box=roi_box, valid=pts_ok, dt=dt
+            if tracking_active:
+                if getattr(ctrl, "is_humanoid", False):
+                    pts_ok = has_good_pts if source_mode == "CNN" else True
+                    raw_kin, filt_kin = mapper.humanoid_to_angles(
+                        pts[0], pts[1], pts[2], roi_box=roi_box, valid=pts_ok, dt=dt
+                    )
+                else:
+                    raw_kin, filt_kin = mapper.keypoints_to_angles(pts[0], pts[1], pts[2], roi_box=roi_box)
+                active_kin = filt_kin if mapper.ema.enabled else raw_kin
+                ctrl.set_joint_angles_deg(
+                    base_yaw=active_kin.base_yaw,
+                    shoulder_pitch=active_kin.shoulder_pitch,
+                    elbow_pitch=active_kin.elbow_pitch,
+                    wrist_pitch=active_kin.wrist_pitch,
+                    gripper_open=ctrl.gripper_open,
+                    shoulder_roll=active_kin.shoulder_roll,
                 )
-            else:
-                raw_kin, filt_kin = mapper.keypoints_to_angles(pts[0], pts[1], pts[2], roi_box=roi_box)
-            active_kin = filt_kin if mapper.ema.enabled else raw_kin
-            ctrl.set_joint_angles_deg(
-                base_yaw=active_kin.base_yaw,
-                shoulder_pitch=active_kin.shoulder_pitch,
-                elbow_pitch=active_kin.elbow_pitch,
-                wrist_pitch=active_kin.wrist_pitch,
-                gripper_open=ctrl.gripper_open,
-                shoulder_roll=active_kin.shoulder_roll,
-            )
             # Gerçek zamanlı fizik adımı (dt'ye uyumlu, kasma/yavaş çekim olmadan 1.0x hız)
             real_substeps = max(4, min(20, int(round(dt / 0.002))))
             ctrl.step_physics(substeps=real_substeps)
@@ -666,6 +699,7 @@ def run_live_demo(
                 hand_label=hand_label_vis,
                 calib_x=mapper.calib_center_x,
                 status_note=status_note,
+                tracking_active=tracking_active,
             )
             cv2.imshow(CAM_WIN, vis)
             if cv2.getWindowProperty(CAM_WIN, cv2.WND_PROP_VISIBLE) < 1:
@@ -674,6 +708,16 @@ def run_live_demo(
             key = cv2.waitKey(1) & 0xFF
             if key in (27, ord("q"), ord("Q")):
                 break
+            elif key in (13, 10, ord("s"), ord("S")):
+                tracking_active = not tracking_active
+                stabilizer.reset()
+                has_good_pts = False
+                mapper.reset()
+                status_note = (
+                    "Takip BASLATILDI! Duraklatmak icin [ENTER] veya [S]"
+                    if tracking_active
+                    else "Takip DURAKLATILDI. Devam etmek icin [ENTER] veya [S]"
+                )
             elif key in (ord("e"), ord("E")):
                 mapper.ema.enabled = not mapper.ema.enabled
             elif key in (ord("t"), ord("T")):
@@ -699,7 +743,12 @@ def run_live_demo(
                         status_note = "Bilgi: CNN modeli henuz egitilmedi (train.py tamamlaninca aktif olur)."
             elif key in (ord("k"), ord("K")):
                 mapper.calibrate_center(pts[2], shoulder_xy=pts[0], elbow_xy=pts[1])
-                status_note = "Merkez ve kol uzunlugu kalibre edildi!"
+                status_note = f"Merkez kalibre edildi ({'Omuz X' if mapper.yaw_source == 'SHOULDER' else 'Bilek X'})!"
+            elif key in (ord("y"), ord("Y")):
+                mapper.yaw_source = "WRIST" if mapper.yaw_source == "SHOULDER" else "SHOULDER"
+                mapper.clear_calibration()
+                mapper.reset()
+                status_note = f"Saga-Sola Donus: {'OMUZ KONUMU' if mapper.yaw_source == 'SHOULDER' else 'BILEK KONUMU'}"
             elif key in (ord("a"), ord("A")):
                 arm_side_mode = {"AUTO": "R", "R": "L", "L": "AUTO"}[arm_side_mode]
                 stabilizer.reset()

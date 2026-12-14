@@ -116,9 +116,10 @@ class ArmKinematicsMapper:
     2D eklem koordinatlarını 3D robot kol açılarına dönüştürür.
     """
 
-    def __init__(self, ema_decay: float = 0.70) -> None:
+    def __init__(self, ema_decay: float = 0.70, yaw_source: str = "SHOULDER") -> None:
         self.ema = EMAJointFilter(decay=ema_decay)
         self.one_euro = OneEuroJointFilter(min_cutoff=0.45, beta=0.008, d_cutoff=1.0)
+        self.yaw_source: str = yaw_source.upper()  # "SHOULDER" (omuz X) veya "WRIST" (bilek X)
         self.calib_center_x: Optional[float] = None
         self.calib_center_y: Optional[float] = None
         self.calib_arm_len: Optional[float] = None
@@ -134,9 +135,13 @@ class ArmKinematicsMapper:
         shoulder_xy: Optional[Tuple[float, float] | np.ndarray] = None,
         elbow_xy: Optional[Tuple[float, float] | np.ndarray] = None,
     ) -> None:
-        """Mevcut bilek konumunu 0° merkez ve (varsa) kol uzunluğunu ölçek referansı olarak kaydeder."""
+        """Mevcut omuz/bilek konumunu 0° merkez ve (varsa) kol uzunluğunu ölçek referansı olarak kaydeder."""
         p_b = np.asarray(wrist_xy, dtype=np.float64)
-        self.calib_center_x = float(p_b[0])
+        if self.yaw_source == "SHOULDER" and shoulder_xy is not None:
+            p_o_ref = np.asarray(shoulder_xy, dtype=np.float64)
+            self.calib_center_x = float(p_o_ref[0])
+        else:
+            self.calib_center_x = float(p_b[0])
         self.calib_center_y = float(p_b[1])
         if shoulder_xy is not None and elbow_xy is not None:
             p_o = np.asarray(shoulder_xy, dtype=np.float64)
@@ -305,13 +310,16 @@ class ArmKinematicsMapper:
         interior_elbow_deg = 180.0 - flexion_deg
         shoulder_elev_deg = float(np.rad2deg(np.arctan2(-(v1[1]), abs(v1[0]) + 1e-6)))
 
-        # 1. Taban Dönüş Açısı (base_yaw): Bileğin yatay konumu (-85° .. +85°)
+        # 1. Taban Dönüş Açısı (base_yaw): Omuz (veya Bilek) yatay konumu (-85° .. +85°)
         if roi_box is not None:
             x1, y1, x2, y2 = roi_box
             roi_w = max(float(x2 - x1), 100.0)
             roi_h = max(float(y2 - y1), 100.0)
             ref_cx = self.calib_center_x if self.calib_center_x is not None else 0.5 * (x1 + x2)
-            rel_x = (p_b[0] - ref_cx) / (0.32 * roi_w)
+            if self.yaw_source == "SHOULDER":
+                rel_x = (p_o[0] - ref_cx) / (0.24 * roi_w)
+            else:
+                rel_x = (p_b[0] - ref_cx) / (0.32 * roi_w)
             # Elin yüksekliği: üstte = 1.0 (yukarı), altta = 0.0 (masaya yakın)
             height_norm = float(np.clip(1.0 - (p_b[1] - (y1 + 0.16 * roi_h)) / (0.66 * roi_h), 0.0, 1.0))
         else:
@@ -435,20 +443,25 @@ class ArmKinematicsMapper:
         diff_deg = (a2_deg - a1_deg + 180.0) % 360.0 - 180.0
         raw_elbow_pitch = float(np.clip(diff_deg, -130.0, 130.0))
 
-        # 2. Taban Sağa/Sola Dönüşü (base_yaw): Bileğin yatay konumunu kalibre kol uzunluğuna göre ölçekler
+        # 2. Taban Sağa/Sola Dönüşü (base_yaw): Omuz (varsayılan) veya Bilek yatay konumu
         if roi_box is not None:
             x1, _, x2, _ = roi_box
             roi_w = max(float(x2 - x1), 100.0)
             cx = self.calib_center_x if self.calib_center_x is not None else (0.5 * (x1 + x2))
-            span = (0.85 * self.calib_arm_len) if self.calib_arm_len is not None else (0.38 * roi_w)
-            norm_x = float(np.clip((p_b[0] - cx) / max(span, 90.0), -1.0, 1.0))
+            if self.yaw_source == "SHOULDER":
+                span = 0.24 * roi_w
+                norm_x = float(np.clip((p_o[0] - cx) / max(span, 70.0), -1.0, 1.0))
+            else:
+                span = (0.85 * self.calib_arm_len) if self.calib_arm_len is not None else (0.38 * roi_w)
+                norm_x = float(np.clip((p_b[0] - cx) / max(span, 90.0), -1.0, 1.0))
         else:
             norm_x = 0.0
-        # Aynalanmış ekranda bilek sola (-x) giderse taret sola (+yaw), sağa (+x) giderse sağa (-yaw) döner
-        raw_base_yaw = float(np.clip(-55.0 * norm_x, -65.0, 65.0))
+        # Aynalanmış ekranda sola (-x) gidince taret sola (+yaw), sağa (+x) gidince sağa (-yaw) döner
+        raw_base_yaw = float(np.clip(-60.0 * norm_x, -65.0, 65.0))
 
-        # 3. Bilek ve Omuz Dönüşü: Ön kolla doğal hizada (0°), kolu yana bükmez/ters çevirmez
-        raw_wrist_pitch = 0.0
+        # 3. Otomatik Bilek Hizalama: Kol hangi açıda olursa olsun parmaklar küplere üstten/hafif öne (~20°) yaklaşır
+        desired_total_pitch = 20.0
+        raw_wrist_pitch = float(np.clip(desired_total_pitch - (raw_shoulder_pitch + raw_elbow_pitch), -120.0, 120.0))
         raw_shoulder_roll = 0.0
 
         shoulder_elev_deg = float(a1_deg - 90.0)

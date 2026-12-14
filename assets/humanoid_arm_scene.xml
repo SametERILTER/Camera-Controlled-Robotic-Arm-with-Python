@@ -67,16 +67,16 @@
 
       <geom name="pick_mat" type="box" pos="-0.06 0 0.407" size="0.28 0.44 0.007" material="work_mat" friction="1.2 0.01 0.002"/>
 
-      <!-- Elevated Air-Level Pick Pedestal (Centered slightly right of tray, z=0.64) -->
-      <geom name="air_stand_base" type="cylinder" pos="-0.08 -0.04 0.422" size="0.065 0.010" material="dark_steel"/>
-      <geom name="air_stand_col" type="cylinder" pos="-0.08 -0.04 0.525" size="0.022 0.105" material="brushed_alu"/>
-      <geom name="air_pick_deck" type="box" pos="-0.08 -0.04 0.632" size="0.115 0.165 0.008" material="graphite_metal" friction="1.4 0.01 0.002"/>
-      <geom name="air_pick_trim" type="box" pos="-0.08 -0.04 0.624" size="0.118 0.168 0.003" material="led_teal" contype="0" conaffinity="0"/>
+      <!-- Elevated Air-Level Pick Pedestal (Kolun rahat uzanim alaninda, z=0.64) -->
+      <geom name="air_stand_base" type="cylinder" pos="-0.14 -0.04 0.422" size="0.065 0.010" material="dark_steel"/>
+      <geom name="air_stand_col" type="cylinder" pos="-0.14 -0.04 0.525" size="0.022 0.105" material="brushed_alu"/>
+      <geom name="air_pick_deck" type="box" pos="-0.14 -0.04 0.632" size="0.115 0.165 0.008" material="graphite_metal" friction="1.4 0.01 0.002"/>
+      <geom name="air_pick_trim" type="box" pos="-0.14 -0.04 0.624" size="0.118 0.168 0.003" material="led_teal" contype="0" conaffinity="0"/>
 
       <!-- Elevated Target Tray Stand (Left side of table, z=0.635) -->
-      <geom name="tray_stand_base" type="cylinder" pos="-0.14 0.24 0.422" size="0.055 0.010" material="dark_steel"/>
-      <geom name="tray_stand_col" type="cylinder" pos="-0.14 0.24 0.525" size="0.020 0.105" material="brushed_alu"/>
-      <body name="target_tray" pos="-0.14 0.24 0.635">
+      <geom name="tray_stand_base" type="cylinder" pos="-0.16 0.24 0.422" size="0.055 0.010" material="dark_steel"/>
+      <geom name="tray_stand_col" type="cylinder" pos="-0.16 0.24 0.525" size="0.020 0.105" material="brushed_alu"/>
+      <body name="target_tray" pos="-0.16 0.24 0.635">
         <geom name="tray_base" type="box" pos="0 0 0.002" size="0.09 0.09 0.002" material="tray_floor_mat"/>
         <geom name="tray_wall_n" type="box" pos="0.087 0 0.014" size="0.004 0.09 0.014" material="tray_wall_mat"/>
         <geom name="tray_wall_s" type="box" pos="-0.087 0 0.014" size="0.004 0.09 0.014" material="tray_wall_mat"/>
@@ -86,7 +86,7 @@
     </body>
 
     <!-- ================= IRON MAN DUM-E SINGLE-ARM ROBOTIC PEDESTAL ================= -->
-    <body name="humanoid_torso" pos="-0.46 0.0 0.0">
+    <body name="humanoid_torso" pos="-0.32 0.0 0.0">
       <!-- Heavy Wheeled Chassis + 4 Omni-Wheel Pods -->
       <geom name="base_chassis" type="box" pos="0 0 0.085" size="0.14 0.14 0.032" material="dark_steel"/>
       <geom name="base_trim_f" type="box" pos="0.142 0 0.085" size="0.005 0.095 0.018" material="cobot_white" contype="0" conaffinity="0"/>
@@ -204,17 +204,17 @@
     </body>
 
     <!-- ================= PICKABLE CUBES ON ELEVATED AIR PLATFORM (z=0.666) ================= -->
-    <body name="cube_red" pos="0.24 -0.04 0.666">
+    <body name="cube_red" pos="0.18 -0.04 0.666">
       <freejoint name="cube_red_joint"/>
       <geom name="cube_red_geom" type="box" size="0.026 0.026 0.026" mass="0.045" material="cube_red_mat" friction="1.6 0.02 0.005"/>
     </body>
 
-    <body name="cube_blue" pos="0.24 -0.15 0.666">
+    <body name="cube_blue" pos="0.17 -0.15 0.666">
       <freejoint name="cube_blue_joint"/>
       <geom name="cube_blue_geom" type="box" size="0.026 0.026 0.026" mass="0.045" material="cube_blue_mat" friction="1.6 0.02 0.005"/>
     </body>
 
-    <body name="cube_yellow" pos="0.26 0.07 0.666">
+    <body name="cube_yellow" pos="0.19 0.07 0.666">
       <freejoint name="cube_yellow_joint"/>
       <geom name="cube_yellow_geom" type="box" size="0.024 0.024 0.024" mass="0.040" material="cube_gold_mat" friction="1.6 0.02 0.005"/>
     </body>

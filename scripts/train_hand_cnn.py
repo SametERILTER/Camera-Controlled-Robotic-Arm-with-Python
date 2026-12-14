@@ -53,7 +53,10 @@ class HandOpenClosedDataset(Dataset):
         if self.augment:
             if np.random.rand() < 0.5:
                 rgb = cv2.flip(rgb, 1)
-            angle = float(np.random.uniform(-28.0, 28.0))
+            if np.random.rand() < 0.35:
+                rgb = cv2.flip(rgb, 0)
+            # Tam 360 derece döndürme: el ters, aşağı veya yana baksa bile tanısın
+            angle = float(np.random.uniform(-180.0, 180.0))
             scale = float(np.random.uniform(0.84, 1.16))
             tx = float(np.random.uniform(-0.08, 0.08) * self.image_size)
             ty = float(np.random.uniform(-0.08, 0.08) * self.image_size)

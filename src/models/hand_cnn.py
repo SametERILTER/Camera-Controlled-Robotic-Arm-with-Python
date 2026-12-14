@@ -42,9 +42,8 @@ def extract_hand_roi(
     else:
         unit_v = v / forearm_len
 
-    # El merkezi: bilek noktasını merkeze alıp hafifçe yukarı (-y) ve ön kol yönüne kaydır
-    # (Yana aşırı kaymayı önlemek için vektör katkısı 0.18 ile sınırlı tutulur)
-    hand_center = p_b + 0.18 * v + np.array([0.0, -24.0], dtype=np.float64)
+    # El merkezi: Dirsek -> Bilek yönünde elin uzandığı tarafa (yukarı, aşağı veya yana) hizalanır
+    hand_center = p_b + 0.30 * v
     # Geniş kare kutu (en az 250x250 piksel) ki tüm el ve parmaklar her açıdan rahatça sığsın
     half_box = max(0.85 * forearm_len, 125.0)
 
