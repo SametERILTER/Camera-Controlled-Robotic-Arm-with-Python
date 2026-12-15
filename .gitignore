@@ -3,7 +3,8 @@ __pycache__/
 *.py[cod]
 *$py.class
 data/raw/
-data/processed/
+data/processed/*
+!data/processed/hand/
 outputs/*
 !outputs/best_*.pth
 !outputs/*.png
