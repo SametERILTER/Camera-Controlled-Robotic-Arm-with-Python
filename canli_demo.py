@@ -218,6 +218,50 @@ class KeypointStabilizer:
         return self.pts.copy(), True
 
 
+def _draw_corner_brackets(
+    img: np.ndarray,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    color: Tuple[int, int, int],
+    length: int = 24,
+    thickness: int = 2,
+) -> None:
+    """Modern vizör tarzı köşe braketleri çizer."""
+    cv2.line(img, (x1, y1), (x1 + length, y1), color, thickness, cv2.LINE_AA)
+    cv2.line(img, (x1, y1), (x1, y1 + length), color, thickness, cv2.LINE_AA)
+    cv2.line(img, (x2, y1), (x2 - length, y1), color, thickness, cv2.LINE_AA)
+    cv2.line(img, (x2, y1), (x2, y1 + length), color, thickness, cv2.LINE_AA)
+    cv2.line(img, (x1, y2), (x1 + length, y2), color, thickness, cv2.LINE_AA)
+    cv2.line(img, (x1, y2), (x1, y2 - length), color, thickness, cv2.LINE_AA)
+    cv2.line(img, (x2, y2), (x2 - length, y2), color, thickness, cv2.LINE_AA)
+    cv2.line(img, (x2, y2), (x2, y2 - length), color, thickness, cv2.LINE_AA)
+
+
+def _draw_glass_rect(
+    img: np.ndarray,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    fill: Tuple[int, int, int] = (16, 20, 28),
+    alpha: float = 0.72,
+    border: Optional[Tuple[int, int, int]] = None,
+    border_thickness: int = 1,
+) -> None:
+    """Yarı saydam koyu cam panel çizer."""
+    x1c, y1c = max(0, x1), max(0, y1)
+    x2c, y2c = min(img.shape[1], x2), min(img.shape[0], y2)
+    if x2c <= x1c or y2c <= y1c:
+        return
+    roi = img[y1c:y2c, x1c:x2c]
+    bg = np.full_like(roi, fill, dtype=np.uint8)
+    cv2.addWeighted(bg, alpha, roi, 1.0 - alpha, 0, dst=roi)
+    if border is not None:
+        cv2.rectangle(img, (x1c, y1c), (x2c - 1, y2c - 1), border, border_thickness, cv2.LINE_AA)
+
+
 def draw_camera_hud(
     frame: np.ndarray,
     pts: np.ndarray,
@@ -235,116 +279,128 @@ def draw_camera_hud(
     status_note: str = "",
     tracking_active: bool = True,
 ) -> np.ndarray:
-    """Kamera görüntüsü üzerine ROI kutusu, Omuz-Dirsek-Bilek iskeleti ve açı/FPS bilgilerini çizer."""
+    """Kamera görüntüsü üzerine modern, sade ve şık robotik kontrol arayüzü çizer."""
     rx1, ry1, rx2, ry2 = roi_box
     vis = frame.copy()
 
-    # ROI dışını hafifçe karart ki tam kadraj da rahatça görünsün
-    overlay = vis.copy()
-    cv2.rectangle(overlay, (0, 0), (FRAME_W, FRAME_H), (12, 14, 18), -1)
-    vis = cv2.addWeighted(vis, 0.76, overlay, 0.24, 0)
+    # ROI dışını yumuşakça karart
+    dim = np.full_like(vis, (10, 13, 18), dtype=np.uint8)
+    vis = cv2.addWeighted(vis, 0.68, dim, 0.32, 0)
     roi_patch = frame[ry1:ry2, rx1:rx2]
     if heatmap_overlay is not None:
         hm_u8 = cv2.resize((heatmap_overlay * 255.0).astype(np.uint8), (rx2 - rx1, ry2 - ry1), interpolation=cv2.INTER_CUBIC)
-        hm_color = cv2.applyColorMap(hm_u8, cv2.COLORMAP_JET)
-        roi_patch = cv2.addWeighted(roi_patch, 0.58, hm_color, 0.42, 0)
+        hm_color = cv2.applyColorMap(hm_u8, cv2.COLORMAP_TURBO)
+        roi_patch = cv2.addWeighted(roi_patch, 0.62, hm_color, 0.38, 0)
     vis[ry1:ry2, rx1:rx2] = roi_patch
 
-    # ROI Çerçevesi
-    cv2.rectangle(vis, (rx1, ry1), (rx2, ry2), (255, 195, 60), 2)
-    cv2.putText(
-        vis,
-        "Algilama Alani",
-        (rx1 + 6, ry1 - 7),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.46,
-        (255, 215, 110),
-        1,
-        cv2.LINE_AA,
-    )
+    # Modern ince çerçeve + parlak köşe vizör braketleri
+    accent_col = (240, 200, 75) if tracking_active else (90, 185, 255)
+    cv2.rectangle(vis, (rx1, ry1), (rx2, ry2), (75, 90, 110), 1, cv2.LINE_AA)
+    _draw_corner_brackets(vis, rx1, ry1, rx2, ry2, accent_col, length=26, thickness=3)
 
-    # İskelet Çizgileri: Tam Kol (Omuz -> Dirsek -> Bilek) — Bekleme modunda da hizalama için görünür
+    # Kalibrasyon merkez çizgisi (varsa)
+    if calib_x is not None:
+        cx_i = int(round(calib_x))
+        for yy in range(ry1 + 14, ry2 - 14, 16):
+            cv2.line(vis, (cx_i, yy), (cx_i, min(yy + 8, ry2 - 14)), (130, 175, 220), 1, cv2.LINE_AA)
+        _draw_glass_rect(vis, cx_i - 22, ry1 + 6, cx_i + 22, ry1 + 24, alpha=0.65)
+        cv2.putText(vis, "0 deg", (cx_i - 16, ry1 + 19), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (175, 220, 255), 1, cv2.LINE_AA)
+
+    # İskelet Çizgileri: Koyu gölge kontur + canlı iç hat
     p_o = tuple(np.round(pts[0]).astype(int))
     p_d = tuple(np.round(pts[1]).astype(int))
     p_b = tuple(np.round(pts[2]).astype(int))
 
-    if calib_x is not None:
-        cx_i = int(round(calib_x))
-        cv2.line(vis, (cx_i, ry1 + 8), (cx_i, ry2 - 8), (110, 140, 175), 1, cv2.LINE_AA)
-        cv2.putText(vis, "0 deg", (cx_i + 4, ry1 + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (140, 180, 220), 1, cv2.LINE_AA)
+    cv2.line(vis, p_o, p_d, (15, 18, 24), 8, cv2.LINE_AA)
+    cv2.line(vis, p_d, p_b, (15, 18, 24), 8, cv2.LINE_AA)
+    cv2.line(vis, p_o, p_d, (60, 175, 255), 4, cv2.LINE_AA)
+    cv2.line(vis, p_d, p_b, (110, 240, 160), 4, cv2.LINE_AA)
 
-    cv2.line(vis, p_o, p_d, (45, 165, 255), 5, cv2.LINE_AA)
-    cv2.line(vis, p_d, p_b, (95, 235, 145), 5, cv2.LINE_AA)
     joint_spec = [
-        (p_o, (30, 120, 255), "Omuz", (12, -10)),
-        (p_d, (35, 215, 255), "Dirsek", (-22, 24)),
-        (p_b, (75, 240, 110), "Bilek", (12, -10)),
+        (p_o, (55, 155, 255), "Omuz", (14, -14)),
+        (p_d, (55, 220, 255), "Dirsek", (-34, 32)),
+        (p_b, (115, 245, 145), "Bilek", (14, -14)),
     ]
-
     for pt, color, label, (ox, oy) in joint_spec:
-        cv2.circle(vis, pt, 10, (20, 20, 25), -1, cv2.LINE_AA)
-        cv2.circle(vis, pt, 7, color, -1, cv2.LINE_AA)
-        cv2.putText(vis, label, (pt[0] + ox, pt[1] + oy), cv2.FONT_HERSHEY_SIMPLEX, 0.46, color, 2, cv2.LINE_AA)
+        cv2.circle(vis, pt, 11, (15, 18, 24), -1, cv2.LINE_AA)
+        cv2.circle(vis, pt, 8, color, -1, cv2.LINE_AA)
+        cv2.circle(vis, pt, 3, (245, 250, 255), -1, cv2.LINE_AA)
+        tx, ty = pt[0] + ox, pt[1] + oy
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.62, 2)
+        _draw_glass_rect(vis, tx - 7, ty - th - 6, tx + tw + 7, ty + 6, fill=(28, 22, 16), alpha=0.76, border=color)
+        cv2.putText(vis, label, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.62, color, 2, cv2.LINE_AA)
 
+    # El Kutusu: İnce kenar + köşe braketi + üst rozet
     if hand_box is not None:
         hx1, hy1, hx2, hy2 = hand_box
-        hcol = (80, 235, 130) if gripper_open else (50, 125, 255)
-        cv2.rectangle(vis, (hx1, hy1), (hx2, hy2), hcol, 2)
+        hcol = (100, 235, 150) if gripper_open else (70, 145, 255)
+        cv2.rectangle(vis, (hx1, hy1), (hx2, hy2), (65, 80, 95), 1, cv2.LINE_AA)
+        _draw_corner_brackets(vis, hx1, hy1, hx2, hy2, hcol, length=16, thickness=2)
         if hand_label:
-            cv2.putText(vis, hand_label, (hx1, max(48, hy1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.44, hcol, 2, cv2.LINE_AA)
+            ly = max(54, hy1 - 10)
+            (tw, th), _ = cv2.getTextSize(hand_label, cv2.FONT_HERSHEY_SIMPLEX, 0.65, 2)
+            _draw_glass_rect(vis, hx1, ly - th - 8, hx1 + tw + 16, ly + 6, fill=(24, 28, 36), alpha=0.82, border=hcol)
+            cv2.putText(vis, hand_label, (hx1 + 8, ly - 1), cv2.FONT_HERSHEY_SIMPLEX, 0.65, hcol, 2, cv2.LINE_AA)
 
+    # Bekleme Modu Kartı (Sade siyah/gri)
     if not tracking_active:
-        # Üst bekleme şeridi: iskeleti kapatmadan robotun kilitli olduğunu bildirir
-        bw, bh = 590, 38
+        banner_txt = "ROBOT BEKLEMEDE  |  Baslatmak icin [ENTER] veya [S]"
+        (tw, th), _ = cv2.getTextSize(banner_txt, cv2.FONT_HERSHEY_SIMPLEX, 0.50, 1)
+        bw, bh = tw + 44, 38
         bx1 = (FRAME_W - bw) // 2
-        by1 = ry1 + 10
-        cv2.rectangle(vis, (bx1, by1), (bx1 + bw, by1 + bh), (18, 28, 42), -1)
-        cv2.rectangle(vis, (bx1, by1), (bx1 + bw, by1 + bh), (80, 210, 255), 2)
-        cv2.putText(
-            vis,
-            "ROBOT BEKLEMEDE - Hareketi baslatmak icin [ENTER] veya [S]",
-            (bx1 + 22, by1 + 25),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.54,
-            (235, 248, 255),
-            2,
-            cv2.LINE_AA,
-        )
+        by1 = ry1 + 14
+        _draw_glass_rect(vis, bx1, by1, bx1 + bw, by1 + bh, fill=(22, 22, 24), alpha=0.86, border=(95, 95, 100))
+        cv2.putText(vis, banner_txt, (bx1 + 22, by1 + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (235, 235, 238), 1, cv2.LINE_AA)
 
-    # Üst Bilgi Şeridi (Sade)
-    cv2.rectangle(vis, (0, 0), (FRAME_W, 34), (22, 26, 34), -1)
+    # Üst Bilgi Bandı (Dümdüz sade siyah/gri)
+    _draw_glass_rect(vis, 0, 0, FRAME_W, 38, fill=(20, 20, 22), alpha=0.92)
+    cv2.line(vis, (0, 38), (FRAME_W, 38), (62, 62, 66), 1)
+    led_col = (210, 210, 215) if tracking_active else (125, 125, 130)
+    cv2.circle(vis, (18, 19), 5, led_col, -1, cv2.LINE_AA)
+    cv2.putText(vis, source_mode, (32, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (235, 235, 238), 1, cv2.LINE_AA)
+
+    # Sağ üst: FPS ve Filtre kutuları (sade koyu gri)
+    fps_txt = f"{fps:2.0f} FPS"
+    _draw_glass_rect(vis, FRAME_W - 228, 7, FRAME_W - 148, 31, fill=(34, 34, 38), alpha=0.94, border=(85, 85, 90))
+    cv2.putText(vis, fps_txt, (FRAME_W - 216, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (228, 228, 232), 1, cv2.LINE_AA)
+
     ema_txt = "Filtre: Acik" if ema_enabled else "Filtre: Kapali"
-    ema_col = (90, 235, 140) if ema_enabled else (90, 110, 255)
-    cv2.putText(vis, f"{source_mode}  |  {fps:4.0f} FPS", (12, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (240, 245, 255), 1, cv2.LINE_AA)
-    cv2.putText(vis, ema_txt, (FRAME_W - 140, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.46, ema_col, 2, cv2.LINE_AA)
+    _draw_glass_rect(vis, FRAME_W - 138, 7, FRAME_W - 12, 31, fill=(34, 34, 38), alpha=0.94, border=(85, 85, 90))
+    cv2.putText(vis, ema_txt, (FRAME_W - 126, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (228, 228, 232), 1, cv2.LINE_AA)
 
-    # Alt Bilgi Bandı (Sade)
-    cv2.rectangle(vis, (0, FRAME_H - 66), (FRAME_W, FRAME_H), (20, 23, 30), -1)
-    grip_txt = "Acik" if gripper_open else "Kapali"
-    cv2.putText(
-        vis,
-        f"Taban:{filt_kin.base_yaw:+5.0f}  |  Omuz:{filt_kin.shoulder_pitch:+5.0f}  |  Dirsek:{filt_kin.elbow_pitch:+5.0f}  |  Bilek:{filt_kin.wrist_pitch:+5.0f}  |  Kiskac: {grip_txt}",
-        (12, FRAME_H - 42),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.44,
-        (140, 225, 255),
-        1,
-        cv2.LINE_AA,
-    )
-    cv2.putText(
-        vis,
-        "[K] Kalibre  |  [A] Sag/Sol  |  [G] El Kiskac  |  [V] Isi  |  [E] Filtre  |  [SPACE] Kiskac  |  [R] Sifirla  |  [Q] Cikis",
-        (12, FRAME_H - 16),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.38,
-        (195, 202, 215),
-        1,
-        cv2.LINE_AA,
-    )
-
+    # Kısa durum bildirimi (sade koyu gri)
     if status_note:
-        cv2.putText(vis, status_note, (12, FRAME_H - 74), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (120, 205, 255), 1, cv2.LINE_AA)
+        (tw, _), _ = cv2.getTextSize(status_note, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)
+        nx1 = max(14, (FRAME_W - tw - 24) // 2)
+        _draw_glass_rect(vis, nx1, FRAME_H - 96, min(FRAME_W - 14, nx1 + tw + 24), FRAME_H - 72, fill=(24, 24, 26), alpha=0.88, border=(90, 90, 95))
+        cv2.putText(vis, status_note, (nx1 + 12, FRAME_H - 79), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (230, 230, 235), 1, cv2.LINE_AA)
 
+    # Alt Telemetri Bandı (Dümdüz sade siyah/gri)
+    _draw_glass_rect(vis, 0, FRAME_H - 68, FRAME_W, FRAME_H, fill=(20, 20, 22), alpha=0.94)
+    cv2.line(vis, (0, FRAME_H - 68), (FRAME_W, FRAME_H - 68), (62, 62, 66), 1)
+
+    grip_txt = "ACIK" if gripper_open else "KAPALI"
+    card_fill = (34, 34, 38)
+    card_border = (85, 85, 90)
+    val_col = (232, 232, 235)
+    cards = [
+        ("TABAN", f"{filt_kin.base_yaw:+4.0f} deg"),
+        ("OMUZ", f"{filt_kin.shoulder_pitch:+4.0f} deg"),
+        ("DIRSEK", f"{filt_kin.elbow_pitch:+4.0f} deg"),
+        ("BILEK", f"{filt_kin.wrist_pitch:+4.0f} deg"),
+        ("KISKAC", grip_txt),
+    ]
+    card_w = (FRAME_W - 24 - 4 * 10) // 5
+    for idx, (k_lbl, v_lbl) in enumerate(cards):
+        cx1 = 12 + idx * (card_w + 10)
+        cx2 = cx1 + card_w
+        cy1, cy2 = FRAME_H - 61, FRAME_H - 30
+        _draw_glass_rect(vis, cx1, cy1, cx2, cy2, fill=card_fill, alpha=0.95, border=card_border)
+        cv2.putText(vis, k_lbl, (cx1 + 10, cy1 + 19), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (165, 165, 170), 1, cv2.LINE_AA)
+        cv2.putText(vis, v_lbl, (cx1 + 74, cy1 + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.45, val_col, 1, cv2.LINE_AA)
+
+    shortcut_txt = "[ENTER/S] Baslat  |  [1-5] Kamera  |  [K] Kalibre  |  [Y] Donus  |  [G] El  |  [E] Filtre  |  [SPACE] Kiskac  |  [R] Sifirla  |  [Q] Cikis"
+    cv2.putText(vis, shortcut_txt, (16, FRAME_H - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.37, (175, 175, 180), 1, cv2.LINE_AA)
     return vis
 
 
@@ -586,23 +642,39 @@ def run_live_demo(
         show_left_ui=False,
         show_right_ui=False,
     ) as viewer:
+        cam_presets = {}
         if getattr(ctrl, "is_panda", False):
             viewer.cam.lookat[:] = [0.24, 0.02, 0.28]
             viewer.cam.distance = 1.18
             viewer.cam.azimuth = 135.0
             viewer.cam.elevation = -24.0
         elif getattr(ctrl, "is_humanoid", False):
-            # Dum-E ortalı TPS bakışı
-            viewer.cam.lookat[:] = [0.06, 0.0, 0.66]
-            viewer.cam.distance = 1.38
-            viewer.cam.azimuth = 38.0
-            viewer.cam.elevation = -20.0
+            # Hazır Kamera Açıları ([1]-[5] tuşlarıyla anında geçiş)
+            cam_presets = {
+                ord("1"): ("Ust-Arka (TPS)", [0.06, 0.0, 0.68], 1.32, 0.0, -38.0),
+                ord("2"): ("Sag Omuz Capraz", [0.05, 0.0, 0.66], 1.28, 42.0, -22.0),
+                ord("3"): ("On-Capraz Atolye", [0.02, 0.0, 0.64], 1.30, 140.0, -18.0),
+                ord("4"): ("Kus Bakisi (Ustten)", [0.12, 0.04, 0.64], 1.05, 0.0, -76.0),
+                ord("5"): ("Yan Profil (Yakin)", [0.10, 0.0, 0.66], 1.18, 90.0, -16.0),
+            }
+            _, lk, dist, az, el = cam_presets[ord("1")]
+            viewer.cam.lookat[:] = lk
+            viewer.cam.distance = dist
+            viewer.cam.azimuth = az
+            viewer.cam.elevation = el
         else:
-            # TPS Oyun Kamerası (Robotun tam arka karşısından +X yönüne, küplere doğru bakış)
-            viewer.cam.lookat[:] = [0.22, 0.0, 0.54]
-            viewer.cam.distance = 1.12
-            viewer.cam.azimuth = 0.0
-            viewer.cam.elevation = -24.0
+            cam_presets = {
+                ord("1"): ("Arka TPS", [0.22, 0.0, 0.54], 1.12, 0.0, -24.0),
+                ord("2"): ("Sag Capraz", [0.22, 0.0, 0.54], 1.15, 45.0, -22.0),
+                ord("3"): ("On Capraz", [0.22, 0.0, 0.54], 1.15, 135.0, -22.0),
+                ord("4"): ("Ustten", [0.22, 0.0, 0.54], 1.05, 0.0, -75.0),
+                ord("5"): ("Yan Profil", [0.22, 0.0, 0.54], 1.12, 90.0, -18.0),
+            }
+            _, lk, dist, az, el = cam_presets[ord("1")]
+            viewer.cam.lookat[:] = lk
+            viewer.cam.distance = dist
+            viewer.cam.azimuth = az
+            viewer.cam.elevation = el
 
         while viewer.is_running():
             now = time.perf_counter()
@@ -708,6 +780,13 @@ def run_live_demo(
             key = cv2.waitKey(1) & 0xFF
             if key in (27, ord("q"), ord("Q")):
                 break
+            elif key in cam_presets:
+                cname, lk, dist, az, el = cam_presets[key]
+                viewer.cam.lookat[:] = lk
+                viewer.cam.distance = dist
+                viewer.cam.azimuth = az
+                viewer.cam.elevation = el
+                status_note = f"Kamera [{chr(key)}]: {cname}"
             elif key in (13, 10, ord("s"), ord("S")):
                 tracking_active = not tracking_active
                 stabilizer.reset()

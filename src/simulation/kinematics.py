@@ -116,10 +116,10 @@ class ArmKinematicsMapper:
     2D eklem koordinatlarını 3D robot kol açılarına dönüştürür.
     """
 
-    def __init__(self, ema_decay: float = 0.70, yaw_source: str = "SHOULDER") -> None:
+    def __init__(self, ema_decay: float = 0.70, yaw_source: str = "WRIST") -> None:
         self.ema = EMAJointFilter(decay=ema_decay)
         self.one_euro = OneEuroJointFilter(min_cutoff=0.45, beta=0.008, d_cutoff=1.0)
-        self.yaw_source: str = yaw_source.upper()  # "SHOULDER" (omuz X) veya "WRIST" (bilek X)
+        self.yaw_source: str = yaw_source.upper()  # "WRIST" (bilek X, varsayilan) veya "SHOULDER" (omuz X)
         self.calib_center_x: Optional[float] = None
         self.calib_center_y: Optional[float] = None
         self.calib_arm_len: Optional[float] = None
@@ -443,7 +443,7 @@ class ArmKinematicsMapper:
         diff_deg = (a2_deg - a1_deg + 180.0) % 360.0 - 180.0
         raw_elbow_pitch = float(np.clip(diff_deg, -130.0, 130.0))
 
-        # 2. Taban Sağa/Sola Dönüşü (base_yaw): Omuz (varsayılan) veya Bilek yatay konumu
+        # 2. Taban Sağa/Sola Dönüşü (base_yaw): Bilek (varsayılan) veya Omuz yatay konumu
         if roi_box is not None:
             x1, _, x2, _ = roi_box
             roi_w = max(float(x2 - x1), 100.0)
@@ -452,12 +452,12 @@ class ArmKinematicsMapper:
                 span = 0.24 * roi_w
                 norm_x = float(np.clip((p_o[0] - cx) / max(span, 70.0), -1.0, 1.0))
             else:
-                span = (0.85 * self.calib_arm_len) if self.calib_arm_len is not None else (0.38 * roi_w)
+                span = (0.75 * self.calib_arm_len) if self.calib_arm_len is not None else (0.34 * roi_w)
                 norm_x = float(np.clip((p_b[0] - cx) / max(span, 90.0), -1.0, 1.0))
         else:
             norm_x = 0.0
-        # Aynalanmış ekranda sola (-x) gidince taret sola (+yaw), sağa (+x) gidince sağa (-yaw) döner
-        raw_base_yaw = float(np.clip(-60.0 * norm_x, -65.0, 65.0))
+        # Aynalanmış ekranda bilek sola (-x) gidince taret sola (+yaw), sağa (+x) gidince sağa (-yaw) döner
+        raw_base_yaw = float(np.clip(-65.0 * norm_x, -68.0, 68.0))
 
         # 3. Otomatik Bilek Hizalama: Kol hangi açıda olursa olsun parmaklar küplere üstten/hafif öne (~20°) yaklaşır
         desired_total_pitch = 20.0
