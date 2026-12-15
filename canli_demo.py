@@ -31,15 +31,16 @@ from src.simulation.kinematics import ArmKinematicsMapper, KinematicResult
 
 CAM_WIN = "Robot Kol Kontrol"
 FRAME_W, FRAME_H = 960, 780
-DEFAULT_ROI_SIZE = 672
+DEFAULT_ROI_SIZE = 676
+TARGET_FPS = 30.0
 
 
 def make_roi_box(roi_size: int) -> Tuple[int, int, int, int]:
-    """Kare ROI çerçevesini üst ve alt bilgi bantları arasına ortalar."""
-    max_fit = FRAME_H - 34 - 66 - 10
+    """Kare ROI çerçevesini üst ve alt bilgi bantları arasına tam sığacak şekilde ortalar."""
+    max_fit = FRAME_H - 34 - 66 - 4
     size = int(np.clip(roi_size, 320, max_fit))
     x1 = (FRAME_W - size) // 2
-    y1 = 34 + ((FRAME_H - 34 - 66 - size) // 2) + 2
+    y1 = 34 + ((FRAME_H - 34 - 66 - size) // 2)
     return (x1, y1, x1 + size, y1 + size)
 
 
@@ -349,58 +350,101 @@ def draw_camera_hud(
 
 
 def fit_frame_preserve_aspect(raw_frame: np.ndarray, target_w: int, target_h: int) -> np.ndarray:
-    """Kameradan gelen görüntüyü en-boy oranını bozmadan (kol açılarını eğmeden) hedef boyuta sığdırır."""
+    """Kameradan gelen görüntüyü zumlamadan/kırpmadan tüm görüş açısıyla hedef boyuta sığdırır."""
     sh, sw = raw_frame.shape[:2]
-    scale = max(target_w / float(sw), target_h / float(sh))
-    nw, nh = int(round(sw * scale)), int(round(sh * scale))
+    scale = min(target_w / float(sw), target_h / float(sh))
+    nw, nh = max(1, int(round(sw * scale))), max(1, int(round(sh * scale)))
     resized = cv2.resize(raw_frame, (nw, nh), interpolation=cv2.INTER_LINEAR)
-    x0 = max(0, (nw - target_w) // 2)
-    y0 = max(0, (nh - target_h) // 2)
-    return resized[y0 : y0 + target_h, x0 : x0 + target_w]
+    canvas = np.full((target_h, target_w, 3), (20, 23, 30), dtype=np.uint8)
+    x0 = (target_w - nw) // 2
+    y0 = (target_h - nh) // 2
+    canvas[y0 : y0 + nh, x0 : x0 + nw] = resized
+    return canvas
 
 
 class AsyncWebcamStream:
     """
     Kamerayı arka plan thread'inde 640x480 (~30 FPS) okur.
-    Ana döngü (CNN + 3D MuJoCo) kamera beklerken asla bloklanmaz/kasmaz.
+    Iriun vb. sanal kameralarda akış donarsa (2.5 sn yeni kare gelmezse) otomatik yeniden bağlanır.
     """
 
     def __init__(self, camera_index: int) -> None:
-        self.cap = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
-        if not self.cap.isOpened():
-            self.cap = cv2.VideoCapture(camera_index)
-
-        self.opened = self.cap.isOpened()
+        self.camera_index = camera_index
+        self.cap: Optional[cv2.VideoCapture] = None
+        self.opened = False
         self._lock = threading.Lock()
         self._frame: Optional[np.ndarray] = None
         self._frame_id: int = 0
+        self._last_ok_t: float = time.perf_counter()
+        self._reconnect_requested: bool = False
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
+        self._open_capture()
         if self.opened:
-            # 640x480 donanım olarak 29-30 FPS verir (1280x720 bu kamerada 10 FPS'e düşüyor)
-            self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-            self.cap.set(cv2.CAP_PROP_FPS, 30)
-            self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             ok, fr = self.cap.read()
-            if ok:
+            if ok and fr is not None:
                 self._frame = fr
                 self._frame_id = 1
+                self._last_ok_t = time.perf_counter()
             self._running = True
             self._thread = threading.Thread(target=self._reader_loop, daemon=True)
             self._thread.start()
 
+    def _open_capture(self) -> None:
+        if self.cap is not None:
+            try:
+                self.cap.release()
+            except Exception:
+                pass
+        cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
+        if not cap.isOpened():
+            cap = cv2.VideoCapture(self.camera_index)
+        self.cap = cap
+        self.opened = cap.isOpened()
+        if self.opened:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            cap.set(cv2.CAP_PROP_FPS, 30)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+    def request_reconnect(self) -> None:
+        self._reconnect_requested = True
+
     def _reader_loop(self) -> None:
+        fail_count = 0
         while self._running:
+            if self._reconnect_requested:
+                self._reconnect_requested = False
+                fail_count = 0
+                self._open_capture()
+                self._last_ok_t = time.perf_counter()
+                time.sleep(0.05)
+                continue
+
+            if self.cap is None or not self.cap.isOpened():
+                time.sleep(0.15)
+                self._open_capture()
+                continue
+
             ok, fr = self.cap.read()
-            if ok:
+            now = time.perf_counter()
+            if ok and fr is not None:
+                fail_count = 0
+                self._last_ok_t = now
                 with self._lock:
                     self._frame = fr
                     self._frame_id += 1
+                time.sleep(0.002)
             else:
-                time.sleep(0.005)
+                fail_count += 1
+                if fail_count >= 35 or (now - self._last_ok_t) >= 2.5:
+                    fail_count = 0
+                    self._open_capture()
+                    self._last_ok_t = time.perf_counter()
+                    time.sleep(0.1)
+                else:
+                    time.sleep(0.01)
 
     def read_latest(self) -> Tuple[Optional[np.ndarray], int]:
         with self._lock:
@@ -605,7 +649,8 @@ def run_live_demo(
             viewer.cam.elevation = -24.0
 
         while viewer.is_running():
-            now = time.perf_counter()
+            loop_start = time.perf_counter()
+            now = loop_start
             dt = max(now - prev_t, 1e-4)
             prev_t = now
             fps_ema = 0.9 * fps_ema + 0.1 * (1.0 / dt)
@@ -766,8 +811,12 @@ def run_live_demo(
             elif key in (ord("h"), ord("H")):
                 enhance_lighting = not enhance_lighting
                 status_note = f"Isik Dengeleme (CLAHE): {'ACIK' if enhance_lighting else 'KAPALI'}"
+            elif key in (ord("f"), ord("F")):
+                if has_webcam:
+                    cam_stream.request_reconnect()
+                    status_note = "Kamera baglantisi yenileniyor..."
             elif key in (ord("+"), ord("="), ord("]")):
-                roi_size = min(670, roi_size + 24)
+                roi_size = min(FRAME_H - 104, roi_size + 24)
                 roi_box = make_roi_box(roi_size)
             elif key in (ord("-"), ord("_"), ord("[")):
                 roi_size = max(320, roi_size - 24)
@@ -779,6 +828,12 @@ def run_live_demo(
                 skel.reset()
                 stabilizer.reset()
                 mapper.reset()
+
+            # 30 FPS sınırı: CPU/GPU şişmesini ve Iriun kamera donmasını önler
+            frame_budget = 1.0 / TARGET_FPS
+            elapsed = time.perf_counter() - loop_start
+            if elapsed < frame_budget:
+                time.sleep(frame_budget - elapsed)
                 mapper.clear_calibration()
 
     cam_stream.release()
